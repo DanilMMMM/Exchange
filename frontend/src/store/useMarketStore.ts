@@ -13,16 +13,19 @@ interface MarketState {
   klineInterval: string;
   favorites: string[];
   isLoadingPairs: boolean;
+  lastDirection: 'up' | 'down' | null;
 
   fetchPairs: () => Promise<void>;
   fetchTickers: () => Promise<void>;
+  fetchFavorites: () => Promise<void>;
   setSelectedSymbol: (symbol: string) => Promise<void>;
   setKlineInterval: (interval: string) => Promise<void>;
   fetchKlines: (symbol: string, interval?: string) => Promise<void>;
   fetchOrderBook: (symbol: string) => Promise<void>;
   fetchTrades: (symbol: string) => Promise<void>;
-  toggleFavorite: (symbol: string) => void;
+  toggleFavorite: (symbol: string) => Promise<void>;
   updateTickerPrice: (symbol: string, price: number, changePercent: number) => void;
+  updateOrderBook: (book: OrderBook) => void;
   addMarketTrade: (trade: MarketTrade) => void;
 }
 
@@ -34,8 +37,11 @@ export const useMarketStore = create<MarketState>((set, get) => ({
   marketTrades: [],
   klines: [],
   klineInterval: '1h',
-  favorites: JSON.parse(localStorage.getItem('fav_pairs') || '["BTCUSDT", "ETHUSDT", "SOLUSDT"]'),
+  favorites: JSON.parse(
+    localStorage.getItem('fav_pairs') || '["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "TONUSDT"]'
+  ),
   isLoadingPairs: false,
+  lastDirection: null,
 
   fetchPairs: async () => {
     set({ isLoadingPairs: true });
@@ -52,7 +58,7 @@ export const useMarketStore = create<MarketState>((set, get) => ({
   fetchTickers: async () => {
     try {
       const { data } = await endpoints.getTickers();
-      const tickerMap: Record<string, Ticker> = {};
+      const tickerMap: Record<string, Ticker> = { ...get().tickers };
       data.forEach((t) => {
         tickerMap[t.symbol] = t;
       });
@@ -60,6 +66,17 @@ export const useMarketStore = create<MarketState>((set, get) => ({
     } catch (err) {
       console.error('Failed to load tickers', err);
     }
+  },
+
+  fetchFavorites: async () => {
+    if (!localStorage.getItem('token')) return;
+    try {
+      const { data } = await endpoints.getFavorites();
+      if (Array.isArray(data) && data.length > 0) {
+        localStorage.setItem('fav_pairs', JSON.stringify(data));
+        set({ favorites: data });
+      }
+    } catch {}
   },
 
   setSelectedSymbol: async (symbol: string) => {
@@ -102,32 +119,61 @@ export const useMarketStore = create<MarketState>((set, get) => ({
     }
   },
 
-  toggleFavorite: (symbol: string) => {
+  toggleFavorite: async (symbol: string) => {
     const current = get().favorites;
     const next = current.includes(symbol)
       ? current.filter((s) => s !== symbol)
       : [...current, symbol];
     localStorage.setItem('fav_pairs', JSON.stringify(next));
     set({ favorites: next });
+
+    if (localStorage.getItem('token')) {
+      try {
+        const { data } = await endpoints.toggleFavorite(symbol);
+        if (Array.isArray(data)) {
+          localStorage.setItem('fav_pairs', JSON.stringify(data));
+          set({ favorites: data });
+        }
+      } catch {}
+    }
   },
 
   updateTickerPrice: (symbol: string, price: number, changePercent: number) => {
     const current = get().tickers[symbol];
+    const dir =
+      symbol === get().selectedSymbol && current
+        ? price > current.lastPrice
+          ? 'up'
+          : price < current.lastPrice
+          ? 'down'
+          : get().lastDirection
+        : get().lastDirection;
+
     if (current) {
       set({
+        lastDirection: dir,
         tickers: {
           ...get().tickers,
           [symbol]: {
             ...current,
             lastPrice: price,
             priceChangePercent: changePercent,
+            high24h: Math.max(current.high24h || price, price),
+            low24h: current.low24h > 0 ? Math.min(current.low24h, price) : price,
           },
         },
       });
     }
   },
 
+  updateOrderBook: (book: OrderBook) => {
+    if (book.symbol === get().selectedSymbol) {
+      set({ orderBook: book });
+    }
+  },
+
   addMarketTrade: (trade: MarketTrade) => {
+    if (trade.symbol && trade.symbol !== get().selectedSymbol) return;
     set((state) => ({
       marketTrades: [trade, ...state.marketTrades.slice(0, 49)],
     }));

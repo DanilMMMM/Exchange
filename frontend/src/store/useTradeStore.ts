@@ -2,6 +2,12 @@ import { create } from 'zustand';
 import { Order, FuturesPosition, Trade, Wallet } from '../types';
 import { endpoints } from '../api/client';
 
+export interface ToastItem {
+  id: string;
+  text: string;
+  type: 'success' | 'error' | 'warning' | 'info';
+}
+
 interface TradeState {
   wallets: Wallet[];
   openOrders: Order[];
@@ -9,8 +15,11 @@ interface TradeState {
   tradeHistory: Trade[];
   positions: FuturesPosition[];
   positionHistory: FuturesPosition[];
-  toastMessage: { text: string; type: 'success' | 'error' | 'warning' | 'info' } | null;
+  toasts: ToastItem[];
+  quickTransferOpen: boolean;
 
+  setQuickTransferOpen: (open: boolean) => void;
+  fetchAllUserTradingData: () => Promise<void>;
   fetchWallets: () => Promise<void>;
   fetchOpenOrders: () => Promise<void>;
   fetchOrderHistory: () => Promise<void>;
@@ -21,7 +30,8 @@ interface TradeState {
   closePosition: (positionId: string, quantity?: number) => Promise<void>;
   editTpSl: (positionId: string, tp?: number, sl?: number) => Promise<void>;
   showToast: (text: string, type?: 'success' | 'error' | 'warning' | 'info') => void;
-  clearToast: () => void;
+  removeToast: (id: string) => void;
+  resetUserData: () => void;
 }
 
 export const useTradeStore = create<TradeState>((set, get) => ({
@@ -31,9 +41,25 @@ export const useTradeStore = create<TradeState>((set, get) => ({
   tradeHistory: [],
   positions: [],
   positionHistory: [],
-  toastMessage: null,
+  toasts: [],
+  quickTransferOpen: false,
+
+  setQuickTransferOpen: (open) => set({ quickTransferOpen: open }),
+
+  fetchAllUserTradingData: async () => {
+    if (!localStorage.getItem('token')) return;
+    await Promise.all([
+      get().fetchWallets(),
+      get().fetchOpenOrders(),
+      get().fetchOrderHistory(),
+      get().fetchTradeHistory(),
+      get().fetchPositions(),
+      get().fetchPositionHistory(),
+    ]);
+  },
 
   fetchWallets: async () => {
+    if (!localStorage.getItem('token')) return;
     try {
       const { data } = await endpoints.getWallets();
       set({ wallets: data });
@@ -41,6 +67,7 @@ export const useTradeStore = create<TradeState>((set, get) => ({
   },
 
   fetchOpenOrders: async () => {
+    if (!localStorage.getItem('token')) return;
     try {
       const { data } = await endpoints.getOpenOrders();
       set({ openOrders: data });
@@ -48,6 +75,7 @@ export const useTradeStore = create<TradeState>((set, get) => ({
   },
 
   fetchOrderHistory: async () => {
+    if (!localStorage.getItem('token')) return;
     try {
       const { data } = await endpoints.getOrderHistory();
       set({ orderHistory: data });
@@ -55,6 +83,7 @@ export const useTradeStore = create<TradeState>((set, get) => ({
   },
 
   fetchTradeHistory: async () => {
+    if (!localStorage.getItem('token')) return;
     try {
       const { data } = await endpoints.getTradeHistory();
       set({ tradeHistory: data });
@@ -62,6 +91,7 @@ export const useTradeStore = create<TradeState>((set, get) => ({
   },
 
   fetchPositions: async () => {
+    if (!localStorage.getItem('token')) return;
     try {
       const { data } = await endpoints.getOpenPositions();
       set({ positions: data });
@@ -69,6 +99,7 @@ export const useTradeStore = create<TradeState>((set, get) => ({
   },
 
   fetchPositionHistory: async () => {
+    if (!localStorage.getItem('token')) return;
     try {
       const { data } = await endpoints.getPositionHistory();
       set({ positionHistory: data });
@@ -77,44 +108,67 @@ export const useTradeStore = create<TradeState>((set, get) => ({
 
   cancelOrder: async (orderId: string) => {
     try {
-      await endpoints.cancelSpotOrder(orderId);
-      get().showToast('Order cancelled', 'info');
-      await get().fetchOpenOrders();
-      await get().fetchWallets();
+      await endpoints.cancelOrder(orderId);
+      get().showToast('Лимитный ордер отменён, средства разблокированы', 'info');
+      await Promise.all([
+        get().fetchOpenOrders(),
+        get().fetchOrderHistory(),
+        get().fetchWallets(),
+      ]);
     } catch (err: any) {
-      get().showToast(err.response?.data?.error || 'Failed to cancel order', 'error');
+      get().showToast(err.response?.data?.error || 'Не удалось отменить ордер', 'error');
     }
   },
 
   closePosition: async (positionId: string, quantity?: number) => {
     try {
       await endpoints.closePosition({ positionId, quantity });
-      get().showToast('Position closed', 'success');
-      await get().fetchPositions();
-      await get().fetchWallets();
+      get().showToast(
+        quantity ? 'Часть позиции успешно закрыта' : 'Позиция закрыта по рыночной цене',
+        'success'
+      );
+      await Promise.all([
+        get().fetchPositions(),
+        get().fetchPositionHistory(),
+        get().fetchTradeHistory(),
+        get().fetchOrderHistory(),
+        get().fetchWallets(),
+      ]);
     } catch (err: any) {
-      get().showToast(err.response?.data?.error || 'Failed to close position', 'error');
+      get().showToast(err.response?.data?.error || 'Ошибка закрытия позиции', 'error');
     }
   },
 
   editTpSl: async (positionId: string, tp?: number, sl?: number) => {
     try {
       await endpoints.editTpSl({ positionId, takeProfit: tp, stopLoss: sl });
-      get().showToast('TP / SL updated', 'success');
+      get().showToast('Уровни Take Profit / Stop Loss обновлены', 'success');
       await get().fetchPositions();
     } catch (err: any) {
-      get().showToast(err.response?.data?.error || 'Failed to update TP/SL', 'error');
+      get().showToast(err.response?.data?.error || 'Некорректные значения TP / SL', 'error');
     }
   },
 
   showToast: (text: string, type: 'success' | 'error' | 'warning' | 'info' = 'info') => {
-    set({ toastMessage: { text, type } });
+    const id = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    set((state) => ({
+      toasts: [...state.toasts.slice(-3), { id, text, type }],
+    }));
     setTimeout(() => {
-      if (get().toastMessage?.text === text) {
-        set({ toastMessage: null });
-      }
+      get().removeToast(id);
     }, 4500);
   },
 
-  clearToast: () => set({ toastMessage: null }),
+  removeToast: (id: string) =>
+    set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) })),
+
+  resetUserData: () =>
+    set({
+      wallets: [],
+      openOrders: [],
+      orderHistory: [],
+      tradeHistory: [],
+      positions: [],
+      positionHistory: [],
+    }),
 }));

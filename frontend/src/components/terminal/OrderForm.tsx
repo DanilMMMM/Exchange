@@ -1,9 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useMarketStore } from '../../store/useMarketStore';
 import { useTradeStore } from '../../store/useTradeStore';
 import { useAuthStore } from '../../store/useAuthStore';
 import { endpoints } from '../../api/client';
 import { formatPrice } from '../../utils/formatters';
+import { ArrowRightLeft, ShieldAlert } from 'lucide-react';
 
 interface OrderFormProps {
   mode: 'spot' | 'futures';
@@ -12,9 +13,13 @@ interface OrderFormProps {
 
 export const OrderForm: React.FC<OrderFormProps> = ({ mode, selectedPrice }) => {
   const { selectedSymbol, tickers, pairs } = useMarketStore();
-  const { wallets, fetchWallets, fetchOpenOrders, fetchPositions, showToast } =
-    useTradeStore();
-  const { isAuthenticated } = useAuthStore();
+  const {
+    wallets,
+    fetchAllUserTradingData,
+    showToast,
+    setQuickTransferOpen,
+  } = useTradeStore();
+  const { isAuthenticated, openAuthModal } = useAuthStore();
 
   const [orderType, setOrderType] = useState<'Market' | 'Limit'>('Market');
   const [side, setSide] = useState<'Buy' | 'Sell'>('Buy');
@@ -22,98 +27,132 @@ export const OrderForm: React.FC<OrderFormProps> = ({ mode, selectedPrice }) => 
   const [price, setPrice] = useState<string>('');
   const [quantity, setQuantity] = useState<string>('');
   const [leverage, setLeverage] = useState<number>(10);
+  const [useTpSl, setUseTpSl] = useState<boolean>(false);
   const [takeProfit, setTakeProfit] = useState<string>('');
   const [stopLoss, setStopLoss] = useState<string>('');
+  const [sliderPct, setSliderPct] = useState<number>(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const ticker = tickers[selectedSymbol];
   const currentPrice = ticker?.lastPrice ?? 0;
   const currentPair = pairs.find((p) => p.symbol === selectedSymbol);
+  const baseAsset = currentPair?.baseAsset || selectedSymbol.replace(/USDT$/, '');
+  const priceDecimals = currentPair?.precisionPrice ?? 2;
+  const qtyDecimals = currentPair?.precisionQty ?? 4;
 
-  // Set selected price when user clicks order book
+  // Populate limit price when clicking order book row
   useEffect(() => {
-    if (selectedPrice) {
+    if (selectedPrice && selectedPrice > 0) {
       setPrice(selectedPrice.toString());
       setOrderType('Limit');
     }
   }, [selectedPrice]);
 
-  // Set default price on symbol change
+  // Reset form values cleanly on symbol switch
   useEffect(() => {
-    if (currentPrice > 0 && !price) {
-      setPrice(currentPrice.toString());
+    setQuantity('');
+    setTakeProfit('');
+    setStopLoss('');
+    setSliderPct(0);
+    if (currentPrice > 0) {
+      setPrice(currentPrice.toFixed(priceDecimals));
     }
-  }, [currentPrice]);
+  }, [selectedSymbol]);
 
-  // Balances
   const usdtWallet = wallets.find(
     (w) =>
       w.assetSymbol === 'USDT' &&
       w.walletType === (mode === 'spot' ? 'Spot' : 'Futures')
   );
   const baseWallet = wallets.find(
-    (w) =>
-      w.assetSymbol === currentPair?.baseAsset &&
-      w.walletType === 'Spot'
+    (w) => w.assetSymbol === baseAsset && w.walletType === 'Spot'
   );
 
   const availableUsdt = usdtWallet?.availableBalance ?? 0;
   const availableBase = baseWallet?.availableBalance ?? 0;
 
-  // Financial calculations
-  const effPrice = orderType === 'Market' ? currentPrice : Number(price) || currentPrice;
+  const effPrice =
+    orderType === 'Market' ? currentPrice : Number(price) || currentPrice;
   const numQty = Number(quantity) || 0;
   const notional = effPrice * numQty;
 
-  const initialMargin = mode === 'futures' ? (leverage > 0 ? notional / leverage : 0) : 0;
-  const feeRate = mode === 'futures' ? 0.0005 : 0.001;
+  const feeRate =
+    mode === 'futures' ? 0.0005 : 0.001;
   const fee = notional * feeRate;
+  const initialMargin =
+    mode === 'futures' && leverage > 0 ? notional / leverage : 0;
 
-  // Liquidation price estimation (Isolated Margin)
-  const estLiqPrice =
-    mode === 'futures' && effPrice > 0 && leverage > 0
-      ? direction === 'Long'
-        ? effPrice * (1 - 1 / leverage + 0.005)
-        : effPrice * (1 + 1 / leverage - 0.005)
-      : 0;
+  const estLiqPrice = useMemo(() => {
+    if (mode !== 'futures' || effPrice <= 0 || leverage <= 0) return 0;
+    return direction === 'Long'
+      ? effPrice * (1 - 1 / leverage + 0.005)
+      : effPrice * (1 + 1 / leverage - 0.005);
+  }, [mode, effPrice, leverage, direction]);
+
+  const tpSlPreview = useMemo(() => {
+    const isLong = mode === 'spot' ? side === 'Buy' : direction === 'Long';
+    const tpNum = Number(takeProfit) || 0;
+    const slNum = Number(stopLoss) || 0;
+    const estTpPnl =
+      tpNum > 0 && numQty > 0
+        ? isLong
+          ? (tpNum - effPrice) * numQty
+          : (effPrice - tpNum) * numQty
+        : null;
+    const estSlPnl =
+      slNum > 0 && numQty > 0
+        ? isLong
+          ? (slNum - effPrice) * numQty
+          : (effPrice - slNum) * numQty
+        : null;
+    return { estTpPnl, estSlPnl };
+  }, [mode, side, direction, takeProfit, stopLoss, numQty, effPrice]);
 
   const handlePercentageClick = (pct: number) => {
+    setSliderPct(pct);
+    if (effPrice <= 0) return;
+
     if (mode === 'spot') {
       if (side === 'Buy') {
-        const maxSpend = availableUsdt * (pct / 100);
-        if (effPrice > 0) {
-          const qty = maxSpend / effPrice;
-          setQuantity(qty.toFixed(currentPair?.precisionQty || 4));
-        }
+        // Leave 0.12% buffer for 0.1% taker fee
+        const usableUsdt = (availableUsdt * (pct / 100)) / 1.0012;
+        const q = usableUsdt / effPrice;
+        setQuantity(q > 0 ? q.toFixed(qtyDecimals) : '');
       } else {
-        const qty = availableBase * (pct / 100);
-        setQuantity(qty.toFixed(currentPair?.precisionQty || 4));
+        const q = availableBase * (pct / 100);
+        setQuantity(q > 0 ? q.toFixed(qtyDecimals) : '');
       }
     } else {
-      // Futures
-      const maxMargin = availableUsdt * (pct / 100);
-      const targetNotional = maxMargin * leverage;
-      if (effPrice > 0) {
-        const qty = targetNotional / effPrice;
-        setQuantity(qty.toFixed(currentPair?.precisionQty || 4));
-      }
+      // Leave small buffer so initialMargin + 0.05% fee fits inside availableUsdt
+      const usableMargin = availableUsdt * (pct / 100);
+      const factor = 1 / leverage + 0.00055;
+      const maxNotional = factor > 0 ? usableMargin / factor : 0;
+      const q = maxNotional / effPrice;
+      setQuantity(q > 0 ? q.toFixed(qtyDecimals) : '');
     }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isAuthenticated) {
-      showToast('Please login to start paper trading', 'warning');
+      openAuthModal('login');
       return;
     }
 
     if (numQty <= 0) {
-      showToast('Quantity must be greater than 0', 'warning');
+      showToast('Укажите количество больше 0', 'warning');
+      return;
+    }
+    if (orderType === 'Limit' && (!Number(price) || Number(price) <= 0)) {
+      showToast('Укажите корректную цену лимитного ордера', 'warning');
       return;
     }
 
     setIsSubmitting(true);
     try {
+      const tpVal = useTpSl && takeProfit ? Number(takeProfit) : null;
+      const slVal = useTpSl && stopLoss ? Number(stopLoss) : null;
+
       if (mode === 'spot') {
         await endpoints.placeSpotOrder({
           symbol: selectedSymbol,
@@ -122,11 +161,15 @@ export const OrderForm: React.FC<OrderFormProps> = ({ mode, selectedPrice }) => 
           side,
           quantity: numQty,
           price: orderType === 'Limit' ? Number(price) : null,
-          takeProfit: takeProfit ? Number(takeProfit) : null,
-          stopLoss: stopLoss ? Number(stopLoss) : null,
+          takeProfit: tpVal,
+          stopLoss: slVal,
         });
-        showToast(`Spot ${orderType} order placed successfully!`, 'success');
-        fetchOpenOrders();
+        showToast(
+          orderType === 'Market'
+            ? `Спотовый ордер (${side === 'Buy' ? 'Покупка' : 'Продажа'} ${baseAsset}) исполнен!`
+            : `Лимитный ордер (${side === 'Buy' ? 'Покупка' : 'Продажа'} ${baseAsset}) выставлен!`,
+          'success'
+        );
       } else {
         await endpoints.openPosition({
           symbol: selectedSymbol,
@@ -137,124 +180,52 @@ export const OrderForm: React.FC<OrderFormProps> = ({ mode, selectedPrice }) => 
           leverage,
           quantity: numQty,
           price: orderType === 'Limit' ? Number(price) : null,
-          takeProfit: takeProfit ? Number(takeProfit) : null,
-          stopLoss: stopLoss ? Number(stopLoss) : null,
+          takeProfit: tpVal,
+          stopLoss: slVal,
         });
         showToast(
-          `Futures ${direction} ${leverage}x position opened successfully!`,
+          orderType === 'Market'
+            ? `Открыта фьючерсная позиция ${direction} ${leverage}x (${selectedSymbol})!`
+            : `Выставлен лимитный фьючерсный ордер ${direction} ${leverage}x!`,
           'success'
         );
-        fetchPositions();
       }
+
       setQuantity('');
-      fetchWallets();
+      setSliderPct(0);
+      await fetchAllUserTradingData();
     } catch (err: any) {
-      showToast(err.response?.data?.error || 'Failed to place order', 'error');
+      showToast(err.response?.data?.error || 'Не удалось разместить ордер', 'error');
     } finally {
       setIsSubmitting(false);
     }
   };
 
+  const isBuyOrLong = mode === 'spot' ? side === 'Buy' : direction === 'Long';
+
   return (
     <div className="flex flex-col h-full bg-bg-card p-3 select-none text-xs">
-      {/* Mode / Type Toggle */}
-      <div className="flex bg-bg-panel rounded p-0.5 mb-3 border border-border">
-        <button
-          type="button"
-          onClick={() => setOrderType('Market')}
-          className={`flex-1 py-1 rounded text-xs font-semibold transition-colors ${
-            orderType === 'Market'
-              ? 'bg-bg-card text-text-primary shadow'
-              : 'text-text-muted hover:text-text-primary'
-          }`}
-        >
-          Market
-        </button>
-        <button
-          type="button"
-          onClick={() => setOrderType('Limit')}
-          className={`flex-1 py-1 rounded text-xs font-semibold transition-colors ${
-            orderType === 'Limit'
-              ? 'bg-bg-card text-text-primary shadow'
-              : 'text-text-muted hover:text-text-primary'
-          }`}
-        >
-          Limit
-        </button>
-      </div>
-
-      {/* Side Selector */}
-      {mode === 'spot' ? (
-        <div className="grid grid-cols-2 gap-2 mb-3">
-          <button
-            type="button"
-            onClick={() => setSide('Buy')}
-            className={`py-2 rounded font-bold uppercase tracking-wider transition-colors ${
-              side === 'Buy'
-                ? 'bg-trade-buy text-white'
-                : 'bg-bg-panel text-text-muted hover:text-text-primary border border-border'
-            }`}
-          >
-            Buy {currentPair?.baseAsset}
-          </button>
-          <button
-            type="button"
-            onClick={() => setSide('Sell')}
-            className={`py-2 rounded font-bold uppercase tracking-wider transition-colors ${
-              side === 'Sell'
-                ? 'bg-trade-sell text-white'
-                : 'bg-bg-panel text-text-muted hover:text-text-primary border border-border'
-            }`}
-          >
-            Sell {currentPair?.baseAsset}
-          </button>
-        </div>
-      ) : (
-        <div className="grid grid-cols-2 gap-2 mb-3">
-          <button
-            type="button"
-            onClick={() => setDirection('Long')}
-            className={`py-2 rounded font-bold uppercase tracking-wider transition-colors ${
-              direction === 'Long'
-                ? 'bg-trade-buy text-white'
-                : 'bg-bg-panel text-text-muted hover:text-text-primary border border-border'
-            }`}
-          >
-            Open Long
-          </button>
-          <button
-            type="button"
-            onClick={() => setDirection('Short')}
-            className={`py-2 rounded font-bold uppercase tracking-wider transition-colors ${
-              direction === 'Short'
-                ? 'bg-trade-sell text-white'
-                : 'bg-bg-panel text-text-muted hover:text-text-primary border border-border'
-            }`}
-          >
-            Open Short
-          </button>
-        </div>
-      )}
-
-      {/* Leverage Selector (Futures only) */}
-      {mode === 'futures' && (
-        <div className="mb-3 p-2 bg-bg-panel rounded border border-border">
-          <div className="flex justify-between items-center mb-1.5">
-            <span className="text-[11px] text-text-muted font-medium">Leverage</span>
-            <span className="text-xs font-bold text-accent-gold tabular-nums">
-              {leverage}x
+      {/* Margin Mode & Leverage Header (Futures) or Spot Header */}
+      {mode === 'futures' ? (
+        <div className="mb-3 p-2.5 bg-bg-secondary rounded-lg border border-border space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="px-2 py-0.5 rounded bg-bg-panel border border-border text-[10px] font-bold text-text-primary">
+              Изолированная
+            </span>
+            <span className="text-xs font-extrabold text-accent-gold font-mono">
+              Плечо {leverage}x
             </span>
           </div>
-          <div className="flex items-center space-x-1.5 mb-1.5">
-            {[1, 5, 10, 20, 50].map((lev) => (
+          <div className="grid grid-cols-6 gap-1">
+            {[1, 5, 10, 20, 35, 50].map((lev) => (
               <button
                 key={lev}
                 type="button"
                 onClick={() => setLeverage(lev)}
-                className={`flex-1 py-0.5 rounded text-[10px] font-semibold transition-colors ${
+                className={`py-0.5 rounded text-[10px] font-mono font-semibold transition-colors ${
                   leverage === lev
                     ? 'bg-accent-gold text-bg-primary font-bold'
-                    : 'bg-bg-card text-text-secondary hover:text-text-primary border border-border'
+                    : 'bg-bg-panel text-text-secondary hover:text-text-primary border border-border'
                 }`}
               >
                 {lev}x
@@ -264,22 +235,156 @@ export const OrderForm: React.FC<OrderFormProps> = ({ mode, selectedPrice }) => 
           <input
             type="range"
             min="1"
-            max="50"
+            max={currentPair?.maxLeverage ?? 50}
             value={leverage}
             onChange={(e) => setLeverage(Number(e.target.value))}
-            className="w-full accent-accent-gold cursor-pointer"
+            className="w-full h-1 accent-accent-gold cursor-pointer"
           />
+        </div>
+      ) : (
+        <div className="flex items-center justify-between mb-2.5 pb-2 border-b border-border text-[11px]">
+          <span className="font-bold text-text-primary">Спотовая торговля</span>
+          <span className="text-text-muted font-mono">Комиссия 0.10%</span>
+        </div>
+      )}
+
+      {/* Side Toggle (Buy/Sell or Long/Short) */}
+      <div className="grid grid-cols-2 gap-1.5 p-1 bg-bg-secondary rounded-lg border border-border mb-3">
+        {mode === 'spot' ? (
+          <>
+            <button
+              type="button"
+              onClick={() => setSide('Buy')}
+              className={`py-1.5 rounded-md font-bold text-xs transition-all ${
+                side === 'Buy'
+                  ? 'bg-trade-buy text-white shadow-xs'
+                  : 'text-text-secondary hover:text-text-primary'
+              }`}
+            >
+              Купить {baseAsset}
+            </button>
+            <button
+              type="button"
+              onClick={() => setSide('Sell')}
+              className={`py-1.5 rounded-md font-bold text-xs transition-all ${
+                side === 'Sell'
+                  ? 'bg-trade-sell text-white shadow-xs'
+                  : 'text-text-secondary hover:text-text-primary'
+              }`}
+            >
+              Продать {baseAsset}
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={() => setDirection('Long')}
+              className={`py-1.5 rounded-md font-bold text-xs transition-all ${
+                direction === 'Long'
+                  ? 'bg-trade-buy text-white shadow-xs'
+                  : 'text-text-secondary hover:text-text-primary'
+              }`}
+            >
+              Открыть Long
+            </button>
+            <button
+              type="button"
+              onClick={() => setDirection('Short')}
+              className={`py-1.5 rounded-md font-bold text-xs transition-all ${
+                direction === 'Short'
+                  ? 'bg-trade-sell text-white shadow-xs'
+                  : 'text-text-secondary hover:text-text-primary'
+              }`}
+            >
+              Открыть Short
+            </button>
+          </>
+        )}
+      </div>
+
+      {/* Order Type Tabs (Market / Limit) */}
+      <div className="flex items-center space-x-4 border-b border-border mb-3 text-xs">
+        <button
+          type="button"
+          onClick={() => setOrderType('Market')}
+          className={`pb-1.5 font-semibold border-b-2 transition-colors ${
+            orderType === 'Market'
+              ? 'border-accent-gold text-accent-gold'
+              : 'border-transparent text-text-secondary hover:text-text-primary'
+          }`}
+        >
+          Рыночный
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setOrderType('Limit');
+            if (!price && currentPrice > 0) setPrice(currentPrice.toFixed(priceDecimals));
+          }}
+          className={`pb-1.5 font-semibold border-b-2 transition-colors ${
+            orderType === 'Limit'
+              ? 'border-accent-gold text-accent-gold'
+              : 'border-transparent text-text-secondary hover:text-text-primary'
+          }`}
+        >
+          Лимитный
+        </button>
+      </div>
+
+      {/* Available Balance + Quick Transfer Button */}
+      <div className="flex items-center justify-between text-[11px] mb-2.5 tabular-nums">
+        <span className="text-text-muted">Доступно</span>
+        <div className="flex items-center space-x-1.5">
+          <span className="font-mono font-semibold text-text-primary">
+            {mode === 'spot' && side === 'Sell'
+              ? `${formatPrice(availableBase, qtyDecimals)} ${baseAsset}`
+              : `${formatPrice(availableUsdt, 2)} USDT`}
+          </span>
+          {isAuthenticated && (
+            <button
+              type="button"
+              onClick={() => setQuickTransferOpen(true)}
+              className="p-1 rounded bg-bg-panel hover:bg-bg-hover border border-border text-accent-gold transition-colors"
+              title="Перевести USDT между Спотом и Фьючерсами"
+            >
+              <ArrowRightLeft className="w-3 h-3" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {isAuthenticated && mode === 'futures' && availableUsdt <= 0 && (
+        <div className="mb-2.5 p-2 rounded-lg bg-accent-gold/10 border border-accent-gold/30 flex items-center justify-between text-[10px]">
+          <span className="text-text-primary flex items-center space-x-1">
+            <ShieldAlert className="w-3.5 h-3.5 text-accent-gold shrink-0 mr-1" />
+            <span>Фьючерсный баланс 0 USDT</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setQuickTransferOpen(true)}
+            className="text-accent-gold font-bold hover:underline shrink-0 ml-2"
+          >
+            Перевести со Спота →
+          </button>
         </div>
       )}
 
       <form onSubmit={handleSubmit} className="flex-1 flex flex-col justify-between">
         <div className="space-y-2.5">
-          {/* Price Input (if Limit) */}
-          {orderType === 'Limit' && (
+          {/* Price Input */}
+          {orderType === 'Limit' ? (
             <div>
-              <label className="block text-[10px] text-text-muted mb-1 font-medium">
-                Order Price (USDT)
-              </label>
+              <div className="flex justify-between text-[10px] text-text-muted mb-1">
+                <span>Цена ордера</span>
+                <button
+                  type="button"
+                  onClick={() => currentPrice > 0 && setPrice(currentPrice.toFixed(priceDecimals))}
+                  className="text-accent-gold hover:underline font-medium"
+                >
+                  Рыночная ({formatPrice(currentPrice, priceDecimals)})
+                </button>
+              </div>
               <div className="relative">
                 <input
                   type="number"
@@ -287,138 +392,201 @@ export const OrderForm: React.FC<OrderFormProps> = ({ mode, selectedPrice }) => 
                   value={price}
                   onChange={(e) => setPrice(e.target.value)}
                   placeholder="0.00"
-                  className="w-full bg-bg-panel border border-border rounded px-2.5 py-1.5 text-text-primary tabular-nums focus:outline-none focus:border-accent-gold/60"
+                  className="w-full bg-bg-panel border border-border rounded-lg pl-3 pr-14 py-2 text-text-primary font-mono tabular-nums focus:outline-none focus:border-accent-gold"
                   required
                 />
-                <span className="absolute right-2.5 top-1.5 text-text-muted text-[10px]">
+                <span className="absolute right-3 top-2 text-text-muted text-[10px] font-semibold">
                   USDT
                 </span>
               </div>
+            </div>
+          ) : (
+            <div className="bg-bg-secondary border border-border rounded-lg px-3 py-2 flex items-center justify-between text-[11px] text-text-muted">
+              <span>Цена исполнения</span>
+              <span className="font-mono text-text-secondary">По лучшей рыночной цене</span>
             </div>
           )}
 
           {/* Quantity Input */}
           <div>
-            <div className="flex justify-between text-[10px] text-text-muted mb-1 font-medium">
-              <span>Order Size</span>
-              <span>{currentPair?.baseAsset}</span>
+            <div className="flex justify-between text-[10px] text-text-muted mb-1">
+              <span>Количество</span>
+              <span className="font-mono">
+                ≈ ${formatPrice(notional, 2)} USDT
+              </span>
             </div>
             <div className="relative">
               <input
                 type="number"
                 step="any"
                 value={quantity}
-                onChange={(e) => setQuantity(e.target.value)}
-                placeholder="0.00"
-                className="w-full bg-bg-panel border border-border rounded px-2.5 py-1.5 text-text-primary tabular-nums focus:outline-none focus:border-accent-gold/60"
+                onChange={(e) => {
+                  setQuantity(e.target.value);
+                  setSliderPct(0);
+                }}
+                placeholder={`Мин. ${currentPair?.minQty ?? 0.0001}`}
+                className="w-full bg-bg-panel border border-border rounded-lg pl-3 pr-14 py-2 text-text-primary font-mono tabular-nums focus:outline-none focus:border-accent-gold"
                 required
               />
-              <span className="absolute right-2.5 top-1.5 text-text-muted text-[10px]">
-                {currentPair?.baseAsset}
+              <span className="absolute right-3 top-2 text-text-muted text-[10px] font-semibold">
+                {baseAsset}
               </span>
             </div>
           </div>
 
-          {/* Quick % buttons */}
-          <div className="grid grid-cols-4 gap-1">
+          {/* Quick % Buttons */}
+          <div className="grid grid-cols-4 gap-1.5">
             {[25, 50, 75, 100].map((pct) => (
               <button
                 key={pct}
                 type="button"
                 onClick={() => handlePercentageClick(pct)}
-                className="py-1 rounded bg-bg-panel hover:bg-bg-hover text-[10px] font-medium text-text-secondary border border-border transition-colors"
+                className={`py-1 rounded-md text-[10px] font-mono font-semibold border transition-colors ${
+                  sliderPct === pct
+                    ? 'bg-accent-gold/15 border-accent-gold text-accent-gold'
+                    : 'bg-bg-panel hover:bg-bg-hover border-border text-text-secondary hover:text-text-primary'
+                }`}
               >
                 {pct}%
               </button>
             ))}
           </div>
 
-          {/* TP / SL options (Futures only) */}
-          {mode === 'futures' && (
-            <div className="grid grid-cols-2 gap-2 pt-1">
-              <div>
-                <label className="block text-[10px] text-text-muted mb-1">
-                  Take Profit
-                </label>
-                <input
-                  type="number"
-                  step="any"
-                  value={takeProfit}
-                  onChange={(e) => setTakeProfit(e.target.value)}
-                  placeholder="TP Price"
-                  className="w-full bg-bg-panel border border-border rounded px-2 py-1 text-text-primary tabular-nums text-[11px] focus:outline-none focus:border-accent-gold/60"
-                />
-              </div>
-              <div>
-                <label className="block text-[10px] text-text-muted mb-1">
-                  Stop Loss
-                </label>
-                <input
-                  type="number"
-                  step="any"
-                  value={stopLoss}
-                  onChange={(e) => setStopLoss(e.target.value)}
-                  placeholder="SL Price"
-                  className="w-full bg-bg-panel border border-border rounded px-2 py-1 text-text-primary tabular-nums text-[11px] focus:outline-none focus:border-accent-gold/60"
-                />
-              </div>
-            </div>
-          )}
+          {/* TP / SL Toggle */}
+          <div className="pt-1">
+            <label className="inline-flex items-center space-x-2 cursor-pointer text-[11px] text-text-secondary hover:text-text-primary">
+              <input
+                type="checkbox"
+                checked={useTpSl}
+                onChange={(e) => setUseTpSl(e.target.checked)}
+                className="rounded border-border bg-bg-panel accent-accent-gold"
+              />
+              <span>Take Profit / Stop Loss</span>
+            </label>
 
-          {/* Financial Breakdown */}
-          <div className="pt-2 border-t border-border space-y-1 text-[11px] tabular-nums text-text-muted">
+            {useTpSl && (
+              <div className="grid grid-cols-2 gap-2 mt-2 p-2 bg-bg-secondary rounded-lg border border-border">
+                <div>
+                  <label className="block text-[10px] text-trade-buy mb-1 font-medium">
+                    Take Profit (USDT)
+                  </label>
+                  <input
+                    type="number"
+                    step="any"
+                    value={takeProfit}
+                    onChange={(e) => setTakeProfit(e.target.value)}
+                    placeholder="Цена TP"
+                    className="w-full bg-bg-panel border border-border rounded px-2 py-1.5 text-text-primary font-mono tabular-nums text-[11px] focus:outline-none focus:border-trade-buy"
+                  />
+                  {tpSlPreview.estTpPnl !== null && (
+                    <div
+                      className={`text-[9px] font-mono mt-0.5 ${
+                        tpSlPreview.estTpPnl >= 0 ? 'text-trade-buy' : 'text-trade-sell'
+                      }`}
+                    >
+                      PnL: {tpSlPreview.estTpPnl >= 0 ? '+' : ''}
+                      {formatPrice(tpSlPreview.estTpPnl, 2)}$
+                    </div>
+                  )}
+                </div>
+                <div>
+                  <label className="block text-[10px] text-trade-sell mb-1 font-medium">
+                    Stop Loss (USDT)
+                  </label>
+                  <input
+                    type="number"
+                    step="any"
+                    value={stopLoss}
+                    onChange={(e) => setStopLoss(e.target.value)}
+                    placeholder="Цена SL"
+                    className="w-full bg-bg-panel border border-border rounded px-2 py-1.5 text-text-primary font-mono tabular-nums text-[11px] focus:outline-none focus:border-trade-sell"
+                  />
+                  {tpSlPreview.estSlPnl !== null && (
+                    <div
+                      className={`text-[9px] font-mono mt-0.5 ${
+                        tpSlPreview.estSlPnl >= 0 ? 'text-trade-buy' : 'text-trade-sell'
+                      }`}
+                    >
+                      PnL: {tpSlPreview.estSlPnl >= 0 ? '+' : ''}
+                      {formatPrice(tpSlPreview.estSlPnl, 2)}$
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Financial Calculation Summary */}
+          <div className="p-2.5 rounded-lg bg-bg-secondary border border-border space-y-1 text-[11px] tabular-nums">
             <div className="flex justify-between">
-              <span>Available</span>
-              <span className="text-text-primary font-medium">
-                {mode === 'spot' && side === 'Sell'
-                  ? `${formatPrice(availableBase, 4)} ${currentPair?.baseAsset}`
-                  : `${formatPrice(availableUsdt)} USDT`}
+              <span className="text-text-muted">Стоимость ордера</span>
+              <span className="font-mono text-text-primary font-medium">
+                {formatPrice(notional, 2)} USDT
               </span>
             </div>
             {mode === 'futures' && (
               <>
                 <div className="flex justify-between">
-                  <span>Req. Margin</span>
-                  <span className="text-text-primary font-medium">
-                    {formatPrice(initialMargin)} USDT
+                  <span className="text-text-muted">Начальная маржа</span>
+                  <span className="font-mono text-accent-gold font-semibold">
+                    {formatPrice(initialMargin, 2)} USDT
                   </span>
                 </div>
                 <div className="flex justify-between">
-                  <span>Est. Liq Price</span>
-                  <span className="text-trade-sell font-medium">
-                    ${formatPrice(estLiqPrice)}
+                  <span className="text-text-muted">Ориент. ликвидация</span>
+                  <span className="font-mono text-trade-sell font-semibold">
+                    {estLiqPrice > 0 ? `$${formatPrice(estLiqPrice, priceDecimals)}` : '—'}
                   </span>
                 </div>
               </>
             )}
             <div className="flex justify-between">
-              <span>Est. Fee ({mode === 'futures' ? '0.05%' : '0.1%'})</span>
-              <span className="text-text-primary">{formatPrice(fee, 4)} USDT</span>
+              <span className="text-text-muted">
+                Комиссия ({mode === 'futures' ? '0.05%' : '0.10%'})
+              </span>
+              <span className="font-mono text-text-secondary">
+                {formatPrice(fee, 4)} USDT
+              </span>
             </div>
           </div>
         </div>
 
-        {/* Submit Button */}
+        {/* Submit / Auth CTA */}
         <div className="pt-3">
-          <button
-            type="submit"
-            disabled={isSubmitting}
-            className={`w-full py-2.5 rounded font-bold uppercase tracking-wider text-white shadow-lg transition-all ${
-              mode === 'spot'
-                ? side === 'Buy'
-                  ? 'bg-trade-buy hover:bg-trade-buy-hover shadow-trade-buy/10'
-                  : 'bg-trade-sell hover:bg-trade-sell-hover shadow-trade-sell/10'
-                : direction === 'Long'
-                ? 'bg-trade-buy hover:bg-trade-buy-hover shadow-trade-buy/10'
-                : 'bg-trade-sell hover:bg-trade-sell-hover shadow-trade-sell/10'
-            } disabled:opacity-50`}
-          >
-            {isSubmitting
-              ? 'Executing...'
-              : mode === 'spot'
-              ? `${side} ${currentPair?.baseAsset}`
-              : `Open ${direction} ${leverage}x`}
-          </button>
+          {isAuthenticated ? (
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              className={`w-full py-2.5 rounded-lg font-bold text-xs uppercase tracking-wider text-white transition-all disabled:opacity-50 ${
+                isBuyOrLong
+                  ? 'bg-trade-buy hover:bg-trade-buy-hover'
+                  : 'bg-trade-sell hover:bg-trade-sell-hover'
+              }`}
+            >
+              {isSubmitting
+                ? 'Отправка ордера...'
+                : mode === 'spot'
+                ? `${side === 'Buy' ? 'Купить' : 'Продать'} ${baseAsset}`
+                : `${direction === 'Long' ? 'Открыть Long' : 'Открыть Short'} (${leverage}x)`}
+            </button>
+          ) : (
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => openAuthModal('register')}
+                className="w-full py-2.5 rounded-lg bg-accent-gold hover:bg-accent-gold-hover text-bg-primary font-bold text-xs uppercase tracking-wider transition-colors"
+              >
+                Регистрация (+25 000 USDT)
+              </button>
+              <button
+                type="button"
+                onClick={() => openAuthModal('login')}
+                className="w-full py-2 rounded-lg bg-bg-panel hover:bg-bg-hover border border-border text-text-primary font-semibold text-xs transition-colors"
+              >
+                Войти в аккаунт
+              </button>
+            </div>
+          )}
         </div>
       </form>
     </div>

@@ -5,6 +5,7 @@ import { TerminalPage } from './pages/TerminalPage';
 import { MarketsPage } from './pages/MarketsPage';
 import { WalletPage } from './pages/WalletPage';
 import { AnalyticsPage } from './pages/AnalyticsPage';
+import { ProfilePage } from './pages/ProfilePage';
 import { useAuthStore } from './store/useAuthStore';
 import { useMarketStore } from './store/useMarketStore';
 import { useTradeStore } from './store/useTradeStore';
@@ -17,16 +18,16 @@ export function App() {
   const {
     fetchPairs,
     fetchTickers,
+    fetchFavorites,
     selectedSymbol,
     setSelectedSymbol,
     updateTickerPrice,
+    updateOrderBook,
     addMarketTrade,
   } = useMarketStore();
   const {
-    fetchWallets,
-    fetchOpenOrders,
+    fetchAllUserTradingData,
     fetchPositions,
-    fetchTradeHistory,
     showToast,
   } = useTradeStore();
 
@@ -34,37 +35,51 @@ export function App() {
     initAuth();
     fetchPairs();
     fetchTickers();
-    fetchWallets();
-    fetchOpenOrders();
-    fetchPositions();
-    fetchTradeHistory();
+    fetchFavorites();
+    fetchAllUserTradingData();
 
-    // Setup initial market data
     setSelectedSymbol(selectedSymbol);
 
-    // Periodic ticker refresh
+    // Fallback periodic refresh for market overview & positions
     const tickerInterval = setInterval(() => {
       fetchTickers();
+      if (localStorage.getItem('token')) {
+        fetchPositions();
+      }
     }, 5000);
 
-    // Setup SignalR live subscriptions
+    // Real-time SignalR Hub subscriptions
     signalRService.connect().then((conn) => {
+      conn.off('OrderFilled');
+      conn.off('PositionClosed');
+      conn.off('PositionUpdate');
+      conn.off('TickerUpdate');
+      conn.off('OrderBookUpdate');
+      conn.off('MarketTrade');
+
       conn.on('OrderFilled', (data: any) => {
-        showToast(data.message || `Order filled: ${data.symbol}`, 'success');
-        fetchWallets();
-        fetchOpenOrders();
-        fetchTradeHistory();
+        showToast(data.message || `Ордер исполнен: ${data.symbol}`, 'success');
+        fetchAllUserTradingData();
       });
 
       conn.on('PositionClosed', (data: any) => {
-        showToast(data.message || `Position closed: ${data.symbol}`, data.type || 'info');
-        fetchWallets();
-        fetchPositions();
-        fetchTradeHistory();
+        showToast(
+          data.message || `Позиция закрыта: ${data.symbol}`,
+          data.type || 'info'
+        );
+        fetchAllUserTradingData();
+      });
+
+      conn.on('PositionUpdate', () => {
+        fetchAllUserTradingData();
       });
 
       conn.on('TickerUpdate', (data: any) => {
-        updateTickerPrice(data.symbol, data.price, data.changePercent);
+        updateTickerPrice(data.symbol, Number(data.price), Number(data.changePercent));
+      });
+
+      conn.on('OrderBookUpdate', (data: any) => {
+        updateOrderBook(data);
       });
 
       conn.on('MarketTrade', (data: any) => {
@@ -90,6 +105,7 @@ export function App() {
         {currentPage === 'markets' && <MarketsPage onSelectPair={handleSelectPair} />}
         {currentPage === 'wallet' && <WalletPage />}
         {currentPage === 'analytics' && <AnalyticsPage />}
+        {currentPage === 'profile' && <ProfilePage />}
       </main>
 
       <Toast />

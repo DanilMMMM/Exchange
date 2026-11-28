@@ -1,6 +1,9 @@
 import axios from 'axios';
 import {
   AuthResponse,
+  UserProfile,
+  User,
+  TwoFaSetup,
   TradingPair,
   Ticker,
   Kline,
@@ -35,7 +38,13 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (res) => res,
   async (err) => {
-    if (err.response?.status === 401) {
+    const reqUrl = err.config?.url || '';
+    const isAuthEndpoint =
+      reqUrl.includes('/auth/login') ||
+      reqUrl.includes('/auth/register') ||
+      reqUrl.includes('/auth/refresh');
+
+    if (err.response?.status === 401 && !isAuthEndpoint) {
       const refreshToken = localStorage.getItem('refreshToken');
       if (refreshToken && !err.config._retry) {
         err.config._retry = true;
@@ -50,6 +59,7 @@ api.interceptors.response.use(
         } catch {
           localStorage.removeItem('token');
           localStorage.removeItem('refreshToken');
+          localStorage.removeItem('user');
         }
       }
     }
@@ -58,11 +68,25 @@ api.interceptors.response.use(
 );
 
 export const endpoints = {
-  // Auth
-  register: (body: any) => api.post<AuthResponse>('/auth/register', body),
-  login: (body: any) => api.post<AuthResponse>('/auth/login', body),
-  refreshToken: (body: any) => api.post<AuthResponse>('/auth/refresh', body),
-  revokeToken: (body: any) => api.post('/auth/revoke', body),
+  // Auth & Profile
+  register: (body: { email: string; username: string; password: string }) =>
+    api.post<AuthResponse>('/auth/register', body),
+  login: (body: { email: string; password: string; twoFaCode?: string }) =>
+    api.post<AuthResponse>('/auth/login', body),
+  refreshToken: (body: { refreshToken: string }) =>
+    api.post<AuthResponse>('/auth/refresh', body),
+  revokeToken: (body: { refreshToken: string }) =>
+    api.post('/auth/revoke', body),
+  getMe: () => api.get<UserProfile>('/auth/me'),
+  updateProfile: (body: { username: string; email: string }) =>
+    api.put<User>('/auth/profile', body),
+  changePassword: (body: { currentPassword: string; newPassword: string }) =>
+    api.post<{ message: string }>('/auth/change-password', body),
+  setupTwoFa: () => api.post<TwoFaSetup>('/auth/2fa/setup'),
+  enableTwoFa: (body: { code: string }) =>
+    api.post<{ message: string }>('/auth/2fa/enable', body),
+  disableTwoFa: (body: { password: string; code?: string }) =>
+    api.post<{ message: string }>('/auth/2fa/disable', body),
 
   // Market
   getPairs: () => api.get<TradingPair[]>('/market/pairs'),
@@ -73,10 +97,12 @@ export const endpoints = {
   getOrderBook: (symbol: string) => api.get<OrderBook>(`/market/orderbook/${symbol}`),
   getTrades: (symbol: string, limit = 50) =>
     api.get<MarketTrade[]>(`/market/trades/${symbol}?limit=${limit}`),
+  getFavorites: () => api.get<string[]>('/market/favorites'),
+  toggleFavorite: (symbol: string) => api.post<string[]>(`/market/favorites/${symbol}`),
 
-  // Spot Orders
+  // Orders (Spot & Open Limit Orders)
   placeSpotOrder: (body: any) => api.post<Order>('/orders', body),
-  cancelSpotOrder: (orderId: string) => api.delete(`/orders/${orderId}`),
+  cancelOrder: (orderId: string) => api.delete(`/orders/${orderId}`),
   getOpenOrders: () => api.get<Order[]>('/orders/open'),
   getOrderHistory: (page = 1, pageSize = 50) =>
     api.get<Order[]>(`/orders/history?page=${page}&pageSize=${pageSize}`),
@@ -86,16 +112,28 @@ export const endpoints = {
 
   // Futures
   openPosition: (body: any) => api.post<FuturesPosition>('/futures/positions', body),
-  closePosition: (body: any) => api.post('/futures/positions/close', body),
-  editTpSl: (body: any) => api.patch('/futures/positions/tpsl', body),
+  closePosition: (body: { positionId: string; quantity?: number }) =>
+    api.post('/futures/positions/close', body),
+  editTpSl: (body: { positionId: string; takeProfit?: number; stopLoss?: number }) =>
+    api.patch('/futures/positions/tpsl', body),
   getOpenPositions: () => api.get<FuturesPosition[]>('/futures/positions'),
   getPositionHistory: () => api.get<FuturesPosition[]>('/futures/positions/history'),
 
   // Wallet
   getWallets: () => api.get<Wallet[]>('/wallet'),
-  getAddresses: (assetSymbol: string) => api.get<CryptoAddress[]>(`/wallet/addresses/${assetSymbol}`),
-  internalTransfer: (body: any) => api.post<Transfer>('/wallet/transfer/internal', body),
-  betweenAccountsTransfer: (body: any) => api.post<Transfer>('/wallet/transfer/accounts', body),
+  getAddresses: (assetSymbol: string) =>
+    api.get<CryptoAddress[]>(`/wallet/addresses/${assetSymbol}`),
+  internalTransfer: (body: {
+    toAddress: string;
+    assetSymbol: string;
+    amount: number;
+    note?: string;
+  }) => api.post<Transfer>('/wallet/transfer/internal', body),
+  betweenAccountsTransfer: (body: {
+    fromWalletType: 'Spot' | 'Futures';
+    toWalletType: 'Spot' | 'Futures';
+    amount: number;
+  }) => api.post<Transfer>('/wallet/transfer/accounts', body),
   addDemoBalance: () => api.post<{ newBalance: number }>('/wallet/demo/topup'),
   getTransfers: () => api.get<Transfer[]>('/wallet/transfers'),
 

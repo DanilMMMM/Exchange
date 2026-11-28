@@ -11,7 +11,7 @@ namespace Exchange.Infrastructure.BackgroundServices;
 
 /// <summary>
 /// Liquidation and TP/SL engine for Futures positions.
-/// Runs every 500ms. Uses optimistic concurrency (Version field).
+/// Runs every 500ms. Uses optimistic concurrency (Version field) and records closing trades.
 /// </summary>
 public class LiquidationEngineService : BackgroundService
 {
@@ -19,10 +19,11 @@ public class LiquidationEngineService : BackgroundService
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly IPriceCache _priceCache;
     private readonly INotificationService _notifications;
-    private const decimal MMR = 0.005m;  // Maintenance Margin Rate
 
-    public LiquidationEngineService(ILogger<LiquidationEngineService> logger,
-        IServiceScopeFactory scopeFactory, IPriceCache priceCache,
+    public LiquidationEngineService(
+        ILogger<LiquidationEngineService> logger,
+        IServiceScopeFactory scopeFactory,
+        IPriceCache priceCache,
         INotificationService notifications)
     {
         _logger = logger;
@@ -54,18 +55,16 @@ public class LiquidationEngineService : BackgroundService
         foreach (var pos in positions)
         {
             var price = _priceCache.GetPrice(pos.TradingPair.Symbol);
-            if (price == null) continue;
+            if (price == null || price <= 0) continue;
 
             var currentPrice = price.Value;
             CloseReason? reason = null;
 
-            // Check liquidation
             bool isLiquidated = pos.Direction == Direction.Long
                 ? currentPrice <= pos.LiquidationPrice
                 : currentPrice >= pos.LiquidationPrice;
-            if (isLiquidated) { reason = CloseReason.Liquidation; }
+            if (isLiquidated) reason = CloseReason.Liquidation;
 
-            // Check TP
             if (reason == null && pos.TakeProfit.HasValue)
             {
                 bool tpHit = pos.Direction == Direction.Long
@@ -74,7 +73,6 @@ public class LiquidationEngineService : BackgroundService
                 if (tpHit) reason = CloseReason.TakeProfit;
             }
 
-            // Check SL
             if (reason == null && pos.StopLoss.HasValue)
             {
                 bool slHit = pos.Direction == Direction.Long
@@ -94,7 +92,6 @@ public class LiquidationEngineService : BackgroundService
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         try
         {
-            // Optimistic concurrency: check version
             var rows = await db.Database.ExecuteSqlRawAsync(
                 "UPDATE futures_positions SET status = {0}, close_price = {1}, close_reason = {2}, " +
                 "closed_at = NOW(), updated_at = NOW(), version = version + 1 " +
@@ -102,19 +99,57 @@ public class LiquidationEngineService : BackgroundService
                 reason == CloseReason.Liquidation ? "Liquidated" : "Closed",
                 closePrice, reason.ToString(), pos.Id, pos.Version, ct);
 
-            if (rows == 0) { await tx.RollbackAsync(ct); return; } // already processed
+            if (rows == 0) { await tx.RollbackAsync(ct); return; }
 
-            // Calculate realized PnL
-            var pnl = pos.Direction == Direction.Long
+            decimal closeNotional = closePrice * pos.Quantity;
+            decimal closeFee = closeNotional * pos.TradingPair.FuturesTakerFee;
+            decimal rawPnl = pos.Direction == Direction.Long
                 ? (closePrice - pos.EntryPrice) * pos.Quantity
                 : (pos.EntryPrice - closePrice) * pos.Quantity;
 
-            // Update realized_pnl
-            await db.Database.ExecuteSqlRawAsync(
-                "UPDATE futures_positions SET realized_pnl = {0} WHERE id = {1}",
-                pnl, pos.Id, ct);
+            decimal finalPnl = reason == CloseReason.Liquidation
+                ? -pos.InitialMargin
+                : rawPnl - closeFee;
 
-            // Update futures wallet
+            await db.Database.ExecuteSqlRawAsync(
+                "UPDATE futures_positions SET realized_pnl = {0}, commission = commission + {1} WHERE id = {2}",
+                finalPnl, closeFee, pos.Id, ct);
+
+            var closeSide = pos.Direction == Direction.Long ? OrderSide.Sell : OrderSide.Buy;
+            var closeOrder = new Order
+            {
+                UserId = pos.UserId,
+                TradingPairId = pos.TradingPairId,
+                OrderType = OrderType.Market,
+                MarketType = MarketType.Futures,
+                Side = closeSide,
+                Direction = pos.Direction,
+                Leverage = pos.Leverage,
+                Quantity = pos.Quantity,
+                Status = OrderStatus.Filled,
+                FilledQuantity = pos.Quantity,
+                AvgFillPrice = closePrice,
+                Commission = closeFee,
+                FilledAt = DateTime.UtcNow
+            };
+            db.Orders.Add(closeOrder);
+
+            db.Trades.Add(new Trade
+            {
+                OrderId = closeOrder.Id,
+                UserId = pos.UserId,
+                TradingPairId = pos.TradingPairId,
+                MarketType = MarketType.Futures,
+                Side = closeSide,
+                Direction = pos.Direction,
+                Price = closePrice,
+                Quantity = pos.Quantity,
+                Total = closeNotional,
+                Commission = closeFee,
+                CommissionAsset = "USDT",
+                RealizedPnl = finalPnl
+            });
+
             var usdtAsset = await db.Assets.FirstAsync(a => a.Symbol == "USDT", ct);
             var wallet = await db.Wallets.FirstOrDefaultAsync(w =>
                 w.UserId == pos.UserId &&
@@ -123,17 +158,15 @@ public class LiquidationEngineService : BackgroundService
 
             if (wallet != null && reason != CloseReason.Liquidation)
             {
-                // Return margin + PnL (capped at 0 for losses)
-                wallet.AvailableBalance += pos.InitialMargin + pnl;
-                if (wallet.AvailableBalance < 0) wallet.AvailableBalance = 0;
+                wallet.AvailableBalance += Math.Max(0m, pos.InitialMargin + finalPnl);
                 wallet.UpdatedAt = DateTime.UtcNow;
-                await db.SaveChangesAsync(ct);
             }
-            // On liquidation: margin is burnt, nothing returned
 
+            await db.SaveChangesAsync(ct);
             await tx.CommitAsync(ct);
-            await _notifications.NotifyPositionClosedAsync(pos.UserId, pos.Id, pos.TradingPair.Symbol, closePrice, pnl, reason);
-            _logger.LogInformation("Position {id} closed: {reason} at {price}, PnL={pnl}", pos.Id, reason, closePrice, pnl);
+
+            await _notifications.NotifyPositionClosedAsync(pos.UserId, pos.Id, pos.TradingPair.Symbol, closePrice, finalPnl, reason);
+            _logger.LogInformation("Position {id} closed ({reason}) at {price}, PnL={pnl}", pos.Id, reason, closePrice, finalPnl);
         }
         catch (Exception ex)
         {

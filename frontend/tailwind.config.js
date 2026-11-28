@@ -8,42 +8,40 @@ export default {
     extend: {
       colors: {
         bg: {
-          primary: '#0E1117',     // Sleek pure midnight dark (Bybit / Binance Pro)
-          secondary: '#161922',   // Clean sub-panels & toolbars
-          card: '#1A1D28',        // Distinct clean cards & widgets
-          panel: '#222634',       // Inputs & inner containers
-          hover: '#2B3042',       // Crisp high-contrast hover
+          primary: '#080A0D',     // Deep obsidian backdrop & 1px panel grid gaps
+          secondary: '#0C0F14',   // Sub-headers, recessed bars & table headers
+          card: '#111419',        // Main terminal work panels & cards
+          panel: '#161A22',       // Inputs, segmented controls & elevated pills
+          hover: '#1D222C',       // Clean subtle hover state
         },
         border: {
-          subtle: '#232736',
-          DEFAULT: '#232736',     // Crisp dark slate border without murky tones
-          focus: '#3C445C',
+          subtle: '#191D24',
+          DEFAULT: '#1E232B',     // Strict 1px fintech hairline divider
+          focus: '#2F3744',
         },
         text: {
-          primary: '#F2F4F8',     // High-contrast clean white
-          secondary: '#929AA5',   // Crisp slate secondary (Bybit standard)
-          muted: '#5E6673',       // De-emphasized labels
+          primary: '#EAECEF',     // Crisp institutional silver-white
+          secondary: '#7B8494',   // Clean muted slate secondary
+          muted: '#555D6B',       // De-emphasized labels
         },
         trade: {
-          buy: '#0ECB81',         // Clean emerald green
-          'buy-hover': '#00B272',
-          'buy-subtle': 'rgba(14, 203, 129, 0.15)',
-          sell: '#F6465D',        // Crisp crimson red
-          'sell-hover': '#E0364C',
-          'sell-subtle': 'rgba(246, 70, 93, 0.15)',
+          buy: '#0ECB81',         // Emerald Buy / Long / Profit
+          'buy-hover': '#0BB572',
+          'buy-subtle': 'rgba(14, 203, 129, 0.12)',
+          sell: '#F6465D',        // Crimson Sell / Short / Loss
+          'sell-hover': '#E03850',
+          'sell-subtle': 'rgba(246, 70, 93, 0.12)',
         },
         accent: {
-          gold: '#F0B90B',        // Premium Binance/Bybit VIP gold
+          gold: '#F0B90B',        // Amber/Gold VIP & active focus accent
           'gold-hover': '#FCD535',
-          'gold-subtle': 'rgba(240, 185, 11, 0.15)',
-          white: '#FFFFFF',
-          cyan: '#00D8F6',
-          purple: '#9B51E0',
+          'gold-subtle': 'rgba(240, 185, 11, 0.12)',
+          white: '#F8FAFC',
         }
       },
       fontFamily: {
         sans: ['Inter', 'system-ui', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'Roboto', 'sans-serif'],
-        mono: ['JetBrains Mono', 'Roboto Mono', 'monospace'],
+        mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'monospace'],
       }
     },
   },

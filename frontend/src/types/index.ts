@@ -5,10 +5,31 @@ export type Direction = 'Long' | 'Short';
 
 export interface User {
   id: string;
+  uid?: string;
   email: string;
   username: string;
   isEmailVerified: boolean;
+  twoFaEnabled?: boolean;
   createdAt: string;
+  lastLoginAt?: string;
+}
+
+export interface UserProfile extends User {
+  uid: string;
+  twoFaEnabled: boolean;
+  vipTier: string;
+  volume30dUsdt: number;
+  makerFeeRate: number;
+  takerFeeRate: number;
+  totalTrades: number;
+  activeSessions: number;
+  securityScore: number;
+}
+
+export interface TwoFaSetup {
+  secret: string;
+  otpAuthUri: string;
+  manualEntryKey: string;
 }
 
 export interface AuthResponse {
@@ -16,6 +37,7 @@ export interface AuthResponse {
   refreshToken: string;
   expiresAt: string;
   user: User;
+  requiresTwoFa?: boolean;
 }
 
 export interface TradingPair {
@@ -110,6 +132,10 @@ export interface FuturesPosition {
   roePercent: number;
   markPrice: number;
   openedAt: string;
+  closePrice?: number;
+  closeReason?: string;
+  realizedPnl?: number;
+  closedAt?: string;
 }
 
 export interface Trade {

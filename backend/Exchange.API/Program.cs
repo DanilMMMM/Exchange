@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json.Serialization;
 using Exchange.API.Hubs;
 using Exchange.API.Middleware;
 using Exchange.Application.Interfaces;
@@ -56,6 +57,9 @@ builder.Services.AddSignalR(opt =>
 {
     opt.EnableDetailedErrors = builder.Environment.IsDevelopment();
     opt.MaximumReceiveMessageSize = 512 * 1024;
+}).AddJsonProtocol(opt =>
+{
+    opt.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter());
 });
 
 // ============================================================
@@ -101,7 +105,7 @@ builder.Services.AddCors(opt => opt.AddPolicy("AllowFrontend", p =>
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(c =>
 {
-    c.SwaggerDoc("v1", new OpenApiInfo { Title = "CryptoExchange API", Version = "v1" });
+    c.SwaggerDoc("v1", new OpenApiInfo { Title = "ApexTrade CryptoExchange API", Version = "v1" });
     c.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
     {
         Name = "Authorization", Type = SecuritySchemeType.Http,
@@ -116,7 +120,11 @@ builder.Services.AddSwaggerGen(c =>
     });
 });
 
-builder.Services.AddControllers();
+builder.Services.AddControllers()
+    .AddJsonOptions(opt =>
+    {
+        opt.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter());
+    });
 
 var app = builder.Build();
 
@@ -134,6 +142,6 @@ app.UseAuthorization();
 app.MapControllers();
 app.MapHub<ExchangeHub>("/hubs/exchange");
 
-// NOTE: DO NOT call Database.Migrate() — run init_db.sql manually in pgAdmin.
+// NOTE: DO NOT call Database.Migrate() — run init_db.sql manually in pgAdmin / DBeaver.
 
 app.Run();

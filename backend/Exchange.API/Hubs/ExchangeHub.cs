@@ -6,7 +6,6 @@ namespace Exchange.API.Hubs;
 
 public class ExchangeHub : Hub
 {
-    // Groups: "market:{symbol}", "user:{userId}"
     public async Task SubscribeToMarket(string symbol)
         => await Groups.AddToGroupAsync(Context.ConnectionId, $"market:{symbol}");
 
@@ -24,17 +23,42 @@ public class NotificationService : INotificationService
 
     public async Task NotifyOrderFilledAsync(Guid userId, Guid orderId, string symbol, decimal price)
         => await _hub.Clients.Group($"user:{userId}").SendAsync("OrderFilled",
-            new { orderId, symbol, price, type = "success", message = $"Order filled: {symbol} @ {price:F4}" });
+            new
+            {
+                orderId,
+                symbol,
+                price,
+                type = "success",
+                message = $"Ордер исполнен: {symbol} по цене ${price:F4}"
+            });
 
     public async Task NotifyPositionClosedAsync(Guid userId, Guid positionId, string symbol,
         decimal closePrice, decimal pnl, CloseReason reason)
-        => await _hub.Clients.Group($"user:{userId}").SendAsync("PositionClosed",
-            new { positionId, symbol, closePrice, pnl, reason = reason.ToString(),
-                  type = reason == CloseReason.Liquidation ? "error" : pnl >= 0 ? "success" : "warning",
-                  message = $"Position {reason}: {symbol} PnL {pnl:+0.00;-0.00} USDT" });
+    {
+        string label = reason switch
+        {
+            CloseReason.Liquidation => $"Ликвидация позиции {symbol} по ${closePrice:F2}",
+            CloseReason.TakeProfit  => $"Take Profit сработал ({symbol})",
+            CloseReason.StopLoss    => $"Stop Loss сработал ({symbol})",
+            CloseReason.PartialClose => $"Частичное закрытие {symbol}",
+            _                       => $"Позиция закрыта ({symbol})"
+        };
+
+        await _hub.Clients.Group($"user:{userId}").SendAsync("PositionClosed",
+            new
+            {
+                positionId,
+                symbol,
+                closePrice,
+                pnl,
+                reason = reason.ToString(),
+                type = reason == CloseReason.Liquidation ? "error" : pnl >= 0 ? "success" : "warning",
+                message = $"{label}: {pnl:+0.00;-0.00} USDT"
+            });
+    }
 
     public async Task BroadcastTickerUpdateAsync(string symbol, decimal price, decimal changePercent)
-        => await _hub.Clients.Group($"market:{symbol}").SendAsync("TickerUpdate",
+        => await _hub.Clients.All.SendAsync("TickerUpdate",
             new { symbol, price, changePercent, timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds() });
 
     public async Task BroadcastOrderBookAsync(string symbol, object snapshot)

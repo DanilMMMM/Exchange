@@ -5,7 +5,6 @@ import { OrderBook } from '../components/terminal/OrderBook';
 import { MarketTrades } from '../components/terminal/MarketTrades';
 import { OrderForm } from '../components/terminal/OrderForm';
 import { PositionsAndOrders } from '../components/terminal/PositionsAndOrders';
-import { BookOpen, Activity } from 'lucide-react';
 
 interface TerminalPageProps {
   mode: 'spot' | 'futures';
@@ -17,55 +16,54 @@ export const TerminalPage: React.FC<TerminalPageProps> = ({ mode }) => {
 
   return (
     <div className="flex flex-col h-[calc(100vh-3rem)] w-full overflow-hidden bg-bg-primary">
-      {/* Top 24h Market Banner */}
+      {/* Pair Selector + Favorites + 24h Live Stats */}
       <MarketHeader mode={mode} />
 
-      {/* Main 3-column Pro Trading Terminal Grid */}
-      <div className="flex-1 flex w-full overflow-hidden min-h-0">
-        {/* Column 1: Chart & Bottom Tabs (Flex-1 expands to fill all remaining space!) */}
-        <div className="flex-1 flex flex-col min-w-0 h-full border-r border-border overflow-hidden">
-          {/* Chart Section */}
-          <div className="flex-1 min-h-[350px] relative overflow-hidden">
+      {/* 3-Column Flush Pro Terminal Grid separated by 1px hairline borders */}
+      <div className="flex-1 flex w-full overflow-hidden min-h-0 gap-px bg-border">
+        {/* Column 1: Chart (Top) + Positions & Orders (Bottom) */}
+        <div className="flex-1 flex flex-col min-w-0 h-full gap-px bg-border overflow-hidden">
+          <div className="flex-1 min-h-[340px] relative overflow-hidden bg-bg-card">
             <TradingChart />
           </div>
 
-          {/* Bottom Positions & Orders Panel */}
-          <div className="h-72 min-h-[220px] bg-bg-card border-t border-border overflow-hidden">
+          <div className="h-[245px] xl:h-[265px] shrink-0 bg-bg-card overflow-hidden">
             <PositionsAndOrders mode={mode} />
           </div>
         </div>
 
-        {/* Column 2: Order Book & Trades (Fixed 300px - 340px) */}
-        <div className="w-72 xl:w-80 shrink-0 flex flex-col h-full bg-bg-card border-r border-border overflow-hidden">
-          {/* Tab switch */}
-          <div className="flex items-center justify-between px-3 py-1.5 border-b border-border bg-bg-secondary text-xs">
-            <div className="flex space-x-1">
-              <button
-                onClick={() => setRightTab('book')}
-                className={`flex items-center space-x-1.5 px-3 py-1 rounded text-xs font-semibold transition-all ${
-                  rightTab === 'book'
-                    ? 'bg-bg-panel text-accent-gold border border-border shadow-sm'
-                    : 'text-text-muted hover:text-text-primary'
-                }`}
-              >
-                <BookOpen className="w-3.5 h-3.5" />
-                <span>Книга ордеров</span>
-              </button>
-              <button
-                onClick={() => setRightTab('trades')}
-                className={`flex items-center space-x-1.5 px-3 py-1 rounded text-xs font-semibold transition-all ${
-                  rightTab === 'trades'
-                    ? 'bg-bg-panel text-accent-gold border border-border shadow-sm'
-                    : 'text-text-muted hover:text-text-primary'
-                }`}
-              >
-                <Activity className="w-3.5 h-3.5" />
-                <span>Сделки</span>
-              </button>
-            </div>
+        {/* Column 2: Order Book & Recent Trades */}
+        <div className="w-[270px] xl:w-[295px] shrink-0 flex flex-col h-full bg-bg-card overflow-hidden">
+          <div className="flex items-center px-3 h-9 border-b border-border bg-bg-secondary text-xs space-x-4 shrink-0">
+            <button
+              onClick={() => setRightTab('book')}
+              className={`relative h-full flex items-center text-[11px] font-semibold transition-colors ${
+                rightTab === 'book'
+                  ? 'text-accent-gold'
+                  : 'text-text-secondary hover:text-text-primary'
+              }`}
+            >
+              <span>Книга ордеров</span>
+              {rightTab === 'book' && (
+                <span className="absolute bottom-0 left-0 right-0 h-[2px] bg-accent-gold rounded-t" />
+              )}
+            </button>
+            <button
+              onClick={() => setRightTab('trades')}
+              className={`relative h-full flex items-center text-[11px] font-semibold transition-colors ${
+                rightTab === 'trades'
+                  ? 'text-accent-gold'
+                  : 'text-text-secondary hover:text-text-primary'
+              }`}
+            >
+              <span>Лента сделок</span>
+              {rightTab === 'trades' && (
+                <span className="absolute bottom-0 left-0 right-0 h-[2px] bg-accent-gold rounded-t" />
+              )}
+            </button>
           </div>
 
-          <div className="flex-1 overflow-hidden">
+          <div className="flex-1 overflow-hidden min-h-0">
             {rightTab === 'book' ? (
               <OrderBook onSelectPrice={(p) => setSelectedBookPrice(p)} />
             ) : (
@@ -74,8 +72,8 @@ export const TerminalPage: React.FC<TerminalPageProps> = ({ mode }) => {
           </div>
         </div>
 
-        {/* Column 3: Order Placement Form (Fixed 300px - 340px) */}
-        <div className="w-72 xl:w-80 shrink-0 flex flex-col h-full bg-bg-card overflow-y-auto">
+        {/* Column 3: Order Placement Panel */}
+        <div className="w-[295px] xl:w-[325px] shrink-0 flex flex-col h-full bg-bg-card overflow-y-auto">
           <OrderForm mode={mode} selectedPrice={selectedBookPrice} />
         </div>
       </div>

@@ -1,4 +1,6 @@
+using System.Security.Claims;
 using Exchange.Application.Interfaces;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Exchange.API.Controllers;
@@ -9,6 +11,10 @@ public class MarketController : ControllerBase
 {
     private readonly IMarketDataService _market;
     public MarketController(IMarketDataService market) => _market = market;
+
+    private Guid CurrentUserId => Guid.Parse(
+        User.FindFirst(ClaimTypes.NameIdentifier)?.Value
+        ?? throw new UnauthorizedAccessException("Not authenticated"));
 
     /// <summary>Get all trading pairs</summary>
     [HttpGet("pairs")]
@@ -59,14 +65,32 @@ public class MarketController : ControllerBase
         [FromQuery] int limit = 50, CancellationToken ct = default)
     {
         var result = await _market.GetRecentTradesAsync(symbol, limit, ct);
+        return Ok(result.Data ?? new());
+    }
+
+    /// <summary>Get authenticated user's favorite trading pair symbols</summary>
+    [HttpGet("favorites")]
+    [Authorize]
+    public async Task<IActionResult> GetFavorites(CancellationToken ct)
+    {
+        var result = await _market.GetUserFavoritesAsync(CurrentUserId, ct);
         return Ok(result.Data);
+    }
+
+    /// <summary>Toggle a trading pair in user's favorites</summary>
+    [HttpPost("favorites/{symbol}")]
+    [Authorize]
+    public async Task<IActionResult> ToggleFavorite(string symbol, CancellationToken ct)
+    {
+        var result = await _market.ToggleFavoriteAsync(CurrentUserId, symbol, ct);
+        return result.IsSuccess ? Ok(result.Data) : StatusCode(result.StatusCode, new { error = result.Error });
     }
 }
 
 [ApiController]
 [Route("api/analytics")]
-[Microsoft.AspNetCore.Authorization.Authorize]
-public class AnalyticsController : Exchange.API.Controllers.BaseController
+[Authorize]
+public class AnalyticsController : BaseController
 {
     private readonly IMarketDataService _market;
     public AnalyticsController(IMarketDataService market) => _market = market;

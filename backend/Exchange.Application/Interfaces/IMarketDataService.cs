@@ -12,6 +12,8 @@ public interface IMarketDataService
     Task<Result<List<MarketTradeDto>>> GetRecentTradesAsync(string symbol, int limit = 50, CancellationToken ct = default);
     Task<Result<List<TradingPairInfoDto>>> GetTradingPairsAsync(CancellationToken ct = default);
     Task<Result<PortfolioAnalyticsDto>> GetPortfolioAnalyticsAsync(Guid userId, CancellationToken ct = default);
+    Task<Result<List<string>>> GetUserFavoritesAsync(Guid userId, CancellationToken ct = default);
+    Task<Result<List<string>>> ToggleFavoriteAsync(Guid userId, string symbol, CancellationToken ct = default);
     decimal? GetCachedPrice(string symbol);
 }
 

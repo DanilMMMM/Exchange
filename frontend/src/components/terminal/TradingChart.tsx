@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useMemo, useCallback } from 'react';
+import React, { useEffect, useRef, useState, useCallback } from 'react';
 import {
   createChart,
   IChartApi,
@@ -11,44 +11,57 @@ import {
 } from 'lightweight-charts';
 import { useMarketStore } from '../../store/useMarketStore';
 import { useTradeStore } from '../../store/useTradeStore';
-import { formatPrice } from '../../utils/formatters';
+import { formatPrice, formatQty, getSmartPriceDecimals } from '../../utils/formatters';
 import {
-  TrendingUp,
+  Crosshair,
   Minus,
-  Trash2,
-  BarChart2,
   Percent,
+  Trash2,
+  SlidersHorizontal,
+  TrendingUp,
+  BarChart2,
   MoveVertical,
-  ChevronDown,
 } from 'lucide-react';
 
 const TIMEFRAMES = [
-  { label: '1m', value: '1m' },
-  { label: '5m', value: '5m' },
-  { label: '15m', value: '15m' },
-  { label: '1h', value: '1h' },
-  { label: '4h', value: '4h' },
-  { label: '1D', value: '1d' },
+  { label: '1м', value: '1m' },
+  { label: '5м', value: '5m' },
+  { label: '15м', value: '15m' },
+  { label: '1ч', value: '1h' },
+  { label: '4ч', value: '4h' },
+  { label: '1Д', value: '1d' },
 ];
 
-const PRESET_COLORS = [
-  { label: 'Emerald', value: '#0ECB81' },
-  { label: 'Red', value: '#F6465D' },
-  { label: 'Gold', value: '#F0B90B' },
-  { label: 'Cyan', value: '#00D8F6' },
-  { label: 'White', value: '#FFFFFF' },
+const LINE_COLORS = [
+  { label: 'Золотой', value: '#F0B90B' },
+  { label: 'Изумрудный', value: '#0ECB81' },
+  { label: 'Алый', value: '#F6465D' },
+  { label: 'Белый', value: '#EAECEF' },
 ];
 
 interface UserLine {
   id: string;
   price: number;
   color: string;
-  label: string;
 }
 
 interface FiboState {
   highPrice: number;
   lowPrice: number;
+}
+
+type DragTarget =
+  | { kind: 'line'; lineId: string }
+  | { kind: 'fibo-high' }
+  | { kind: 'fibo-low' };
+
+interface OhlcLegend {
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+  changePct: number;
 }
 
 export const TradingChart: React.FC = () => {
@@ -58,80 +71,63 @@ export const TradingChart: React.FC = () => {
   const volumeSeriesRef = useRef<ISeriesApi<'Histogram'> | null>(null);
   const ema20SeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
   const sma50SeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
-
-  // Map of native price line objects
   const priceLinesMap = useRef<Map<string, IPriceLine>>(new Map());
 
-  const { selectedSymbol, klines, klineInterval, setKlineInterval, tickers } =
+  const { selectedSymbol, klines, klineInterval, setKlineInterval, tickers, pairs } =
     useMarketStore();
   const { positions, openOrders } = useTradeStore();
 
+  const currentPair = pairs.find((p) => p.symbol === selectedSymbol);
   const ticker = tickers[selectedSymbol];
   const currentPrice = ticker?.lastPrice ?? 0;
+  const decimals = currentPair?.precisionPrice ?? getSmartPriceDecimals(currentPrice);
 
-  // Indicators toggle
   const [showEma, setShowEma] = useState(true);
   const [showVolume, setShowVolume] = useState(true);
+  const [activeTool, setActiveTool] = useState<'cursor' | 'line'>('cursor');
+  const [activeColor, setActiveColor] = useState<string>('#F0B90B');
+  const [showManager, setShowManager] = useState(false);
 
-  // User-drawn lines
-  const [lines, setLines] = useState<UserLine[]>(() => {
-    try {
-      const saved = localStorage.getItem(`user_lines_${selectedSymbol}`);
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
+  const [lines, setLines] = useState<UserLine[]>([]);
+  const [fibo, setFibo] = useState<FiboState | null>(null);
+  const [dragTarget, setDragTarget] = useState<DragTarget | null>(null);
+  const [hoverNearTarget, setHoverNearTarget] = useState<DragTarget | null>(null);
+  const [legend, setLegend] = useState<OhlcLegend | null>(null);
 
-  // Fibonacci Retracement state
-  const [fibo, setFibo] = useState<FiboState | null>(() => {
-    try {
-      const saved = localStorage.getItem(`fibo_${selectedSymbol}`);
-      return saved ? JSON.parse(saved) : null;
-    } catch {
-      return null;
-    }
-  });
+  const linesRef = useRef(lines);
+  linesRef.current = lines;
+  const fiboRef = useRef(fibo);
+  fiboRef.current = fibo;
 
-  // Active color for new lines
-  const [activeColor, setActiveColor] = useState<string>('#0ECB81');
-  const [showLinesDrawer, setShowLinesDrawer] = useState<boolean>(false);
-
-  // Dragging state
-  const [dragState, setDragState] = useState<{
-    target: 'line' | 'fibo-high' | 'fibo-low';
-    lineId?: string;
-  } | null>(null);
-
-  // Crosshair / Hover price
-  const [cursorPrice, setCursorPrice] = useState<number | null>(null);
-
-  // Save lines to localStorage
-  useEffect(() => {
-    localStorage.setItem(`user_lines_${selectedSymbol}`, JSON.stringify(lines));
-  }, [lines, selectedSymbol]);
-
-  // Save fibo to localStorage
-  useEffect(() => {
-    if (fibo) {
-      localStorage.setItem(`fibo_${selectedSymbol}`, JSON.stringify(fibo));
-    } else {
-      localStorage.removeItem(`fibo_${selectedSymbol}`);
-    }
-  }, [fibo, selectedSymbol]);
-
-  // Load on symbol change
+  // Load saved drawings on symbol change
   useEffect(() => {
     try {
-      const savedLines = localStorage.getItem(`user_lines_${selectedSymbol}`);
-      setLines(savedLines ? JSON.parse(savedLines) : []);
-      const savedFibo = localStorage.getItem(`fibo_${selectedSymbol}`);
-      setFibo(savedFibo ? JSON.parse(savedFibo) : null);
+      const savedL = localStorage.getItem(`user_lines_v2_${selectedSymbol}`);
+      setLines(savedL ? JSON.parse(savedL) : []);
+      const savedF = localStorage.getItem(`fibo_v2_${selectedSymbol}`);
+      setFibo(savedF ? JSON.parse(savedF) : null);
     } catch {
       setLines([]);
       setFibo(null);
     }
   }, [selectedSymbol]);
+
+  useEffect(() => {
+    localStorage.setItem(`user_lines_v2_${selectedSymbol}`, JSON.stringify(lines));
+  }, [lines, selectedSymbol]);
+
+  useEffect(() => {
+    if (fibo) localStorage.setItem(`fibo_v2_${selectedSymbol}`, JSON.stringify(fibo));
+    else localStorage.removeItem(`fibo_v2_${selectedSymbol}`);
+  }, [fibo, selectedSymbol]);
+
+  const roundToPair = useCallback(
+    (val: number) => {
+      const factor = Math.pow(10, Math.min(8, Math.max(2, decimals)));
+      return Math.round(val * factor) / factor;
+    },
+    [decimals]
+  );
 
   // Initialize Lightweight Chart
   useEffect(() => {
@@ -141,41 +137,28 @@ export const TradingChart: React.FC = () => {
       width: containerRef.current.clientWidth,
       height: containerRef.current.clientHeight,
       layout: {
-        background: { color: '#0E1117' },
-        textColor: '#929AA5',
+        background: { color: '#111419' },
+        textColor: '#7B8494',
         fontSize: 11,
-        fontFamily: 'Inter, system-ui, sans-serif',
+        fontFamily: 'JetBrains Mono, Inter, monospace',
       },
       grid: {
-        vertLines: { color: '#1A1D28' },
-        horzLines: { color: '#1A1D28' },
+        vertLines: { color: '#171B22' },
+        horzLines: { color: '#171B22' },
       },
       crosshair: {
-        mode: 1, // Normal
-        vertLine: {
-          color: '#3B465C',
-          width: 1,
-          style: 3,
-          labelBackgroundColor: '#1C2230',
-        },
-        horzLine: {
-          color: '#3B465C',
-          width: 1,
-          style: 3,
-          labelBackgroundColor: '#1C2230',
-        },
-      },
-      timeScale: {
-        borderColor: '#222938',
-        timeVisible: true,
-        secondsVisible: false,
+        mode: 0,
+        vertLine: { color: '#2F3744', labelBackgroundColor: '#1E232B' },
+        horzLine: { color: '#2F3744', labelBackgroundColor: '#1E232B' },
       },
       rightPriceScale: {
-        borderColor: '#222938',
-        scaleMargins: {
-          top: 0.08,
-          bottom: 0.22,
-        },
+        borderColor: '#1E232B',
+        scaleMargins: { top: 0.08, bottom: 0.22 },
+      },
+      timeScale: {
+        borderColor: '#1E232B',
+        timeVisible: true,
+        secondsVisible: false,
       },
     });
 
@@ -190,37 +173,43 @@ export const TradingChart: React.FC = () => {
 
     const volumeSeries = chart.addHistogramSeries({
       priceFormat: { type: 'volume' },
-      priceScaleId: 'volume',
+      priceScaleId: '',
     });
-
-    chart.priceScale('volume').applyOptions({
-      scaleMargins: {
-        top: 0.82,
-        bottom: 0,
-      },
+    volumeSeries.priceScale().applyOptions({
+      scaleMargins: { top: 0.82, bottom: 0 },
     });
 
     const ema20Series = chart.addLineSeries({
-      color: '#00D8F6',
-      lineWidth: 2,
-      title: 'EMA 20',
-      priceScaleId: 'right',
+      color: '#F0B90B',
+      lineWidth: 1,
+      priceLineVisible: false,
+      lastValueVisible: false,
     });
 
     const sma50Series = chart.addLineSeries({
-      color: '#F0B90B',
-      lineWidth: 2,
-      title: 'SMA 50',
-      priceScaleId: 'right',
+      color: '#EAECEF',
+      lineWidth: 1,
+      priceLineVisible: false,
+      lastValueVisible: false,
     });
 
-    // Track crosshair price
     chart.subscribeCrosshairMove((param) => {
-      if (param.point && candleSeries) {
-        const p = candleSeries.coordinateToPrice(param.point.y);
-        if (p !== null) {
-          setCursorPrice(Number(p));
-        }
+      if (!param.time || !param.seriesData) {
+        setLegend(null);
+        return;
+      }
+      const c = param.seriesData.get(candleSeries) as CandlestickData | undefined;
+      const v = param.seriesData.get(volumeSeries) as HistogramData | undefined;
+      if (c) {
+        const changePct = c.open > 0 ? ((c.close - c.open) / c.open) * 100 : 0;
+        setLegend({
+          open: c.open,
+          high: c.high,
+          low: c.low,
+          close: c.close,
+          volume: v?.value ?? 0,
+          changePct,
+        });
       }
     });
 
@@ -230,59 +219,38 @@ export const TradingChart: React.FC = () => {
     ema20SeriesRef.current = ema20Series;
     sma50SeriesRef.current = sma50Series;
 
-    const handleResize = () => {
-      if (containerRef.current && chart) {
-        chart.applyOptions({
+    const ro = new ResizeObserver(() => {
+      if (containerRef.current && chartRef.current) {
+        chartRef.current.applyOptions({
           width: containerRef.current.clientWidth,
           height: containerRef.current.clientHeight,
         });
       }
-    };
-
-    window.addEventListener('resize', handleResize);
-    const resizeObserver = new ResizeObserver(handleResize);
-    resizeObserver.observe(containerRef.current);
+    });
+    ro.observe(containerRef.current);
 
     return () => {
-      window.removeEventListener('resize', handleResize);
-      resizeObserver.disconnect();
+      ro.disconnect();
       chart.remove();
       chartRef.current = null;
+      candleSeriesRef.current = null;
+      priceLinesMap.current.clear();
     };
   }, []);
 
-  // Compute EMA 20 & SMA 50
-  const { ema20Data, sma50Data } = useMemo(() => {
-    if (!klines || klines.length === 0) return { ema20Data: [], sma50Data: [] };
-
-    const sma: LineData[] = [];
-    for (let i = 49; i < klines.length; i++) {
-      let sum = 0;
-      for (let j = 0; j < 50; j++) sum += Number(klines[i - j].close);
-      sma.push({ time: klines[i].time as UTCTimestamp, value: sum / 50 });
-    }
-
-    const ema: LineData[] = [];
-    const k = 2 / (20 + 1);
-    if (klines.length >= 20) {
-      let sum = 0;
-      for (let i = 0; i < 20; i++) sum += Number(klines[i].close);
-      let currentEma = sum / 20;
-      ema.push({ time: klines[19].time as UTCTimestamp, value: currentEma });
-
-      for (let i = 20; i < klines.length; i++) {
-        currentEma = Number(klines[i].close) * k + currentEma * (1 - k);
-        ema.push({ time: klines[i].time as UTCTimestamp, value: currentEma });
-      }
-    }
-
-    return { ema20Data: ema, sma50Data: sma };
-  }, [klines]);
-
-  // Set historical kline data
+  // Lock/unlock chart pan/zoom while dragging a line
   useEffect(() => {
-    if (!candleSeriesRef.current || !volumeSeriesRef.current || klines.length === 0)
-      return;
+    if (!chartRef.current) return;
+    const enabled = !dragTarget;
+    chartRef.current.applyOptions({
+      handleScroll: enabled,
+      handleScale: enabled,
+    });
+  }, [dragTarget]);
+
+  // Populate klines & moving averages
+  useEffect(() => {
+    if (!candleSeriesRef.current || !volumeSeriesRef.current || klines.length === 0) return;
 
     const candleData: CandlestickData[] = klines.map((k) => ({
       time: k.time as UTCTimestamp,
@@ -292,575 +260,642 @@ export const TradingChart: React.FC = () => {
       close: Number(k.close),
     }));
 
-    const volumeData: HistogramData[] = klines.map((k) => ({
+    const volData: HistogramData[] = klines.map((k) => ({
       time: k.time as UTCTimestamp,
       value: Number(k.volume),
-      color: k.close >= k.open ? 'rgba(14, 203, 129, 0.35)' : 'rgba(246, 70, 93, 0.35)',
+      color:
+        Number(k.close) >= Number(k.open)
+          ? 'rgba(14, 203, 129, 0.28)'
+          : 'rgba(246, 70, 93, 0.28)',
     }));
 
     candleSeriesRef.current.setData(candleData);
+    volumeSeriesRef.current.setData(showVolume ? volData : []);
 
-    if (showVolume) {
-      volumeSeriesRef.current.setData(volumeData);
+    if (showEma && klines.length >= 20) {
+      const emaData: LineData[] = [];
+      const mult = 2 / 21;
+      let ema = Number(klines[0].close);
+      klines.forEach((k, idx) => {
+        const c = Number(k.close);
+        ema = idx === 0 ? c : (c - ema) * mult + ema;
+        if (idx >= 19) emaData.push({ time: k.time as UTCTimestamp, value: ema });
+      });
+      ema20SeriesRef.current?.setData(emaData);
+
+      const smaData: LineData[] = [];
+      for (let i = 49; i < klines.length; i++) {
+        let sum = 0;
+        for (let j = 0; j < 50; j++) sum += Number(klines[i - j].close);
+        smaData.push({ time: klines[i].time as UTCTimestamp, value: sum / 50 });
+      }
+      sma50SeriesRef.current?.setData(smaData);
     } else {
-      volumeSeriesRef.current.setData([]);
+      ema20SeriesRef.current?.setData([]);
+      sma50SeriesRef.current?.setData([]);
     }
+  }, [klines, showEma, showVolume]);
 
-    if (showEma && ema20SeriesRef.current && sma50SeriesRef.current) {
-      ema20SeriesRef.current.setData(ema20Data);
-      sma50SeriesRef.current.setData(sma50Data);
-    } else if (ema20SeriesRef.current && sma50SeriesRef.current) {
-      ema20SeriesRef.current.setData([]);
-      sma50SeriesRef.current.setData([]);
-    }
-
-    chartRef.current?.timeScale().fitContent();
-  }, [klines, showVolume, showEma, ema20Data, sma50Data]);
-
-  // Live ticker tick update
+  // Live candle update on ticker change
   useEffect(() => {
-    const t = tickers[selectedSymbol];
-    if (!t || !candleSeriesRef.current || klines.length === 0) return;
+    if (!candleSeriesRef.current || !currentPrice || klines.length === 0) return;
+    const last = klines[klines.length - 1];
+    candleSeriesRef.current.update({
+      time: last.time as UTCTimestamp,
+      open: Number(last.open),
+      high: Math.max(Number(last.high), currentPrice),
+      low: Math.min(Number(last.low), currentPrice),
+      close: currentPrice,
+    });
+  }, [currentPrice, klines]);
 
-    const lastKline = klines[klines.length - 1];
-    if (!lastKline) return;
-
-    const p = Number(t.lastPrice);
-    const updatedCandle: CandlestickData = {
-      time: lastKline.time as UTCTimestamp,
-      open: Number(lastKline.open),
-      high: Math.max(Number(lastKline.high), p),
-      low: Math.min(Number(lastKline.low), p),
-      close: p,
-    };
-
-    candleSeriesRef.current.update(updatedCandle);
-  }, [tickers, selectedSymbol]);
-
-  // Synchronize all native price lines
+  // Render trading positions, open orders, user lines & Fibonacci
   useEffect(() => {
-    if (!candleSeriesRef.current) return;
+    const series = candleSeriesRef.current;
+    if (!series) return;
 
-    // Clear old lines
-    priceLinesMap.current.forEach((line) => {
+    priceLinesMap.current.forEach((pl) => {
       try {
-        candleSeriesRef.current?.removePriceLine(line);
+        series.removePriceLine(pl);
       } catch {}
     });
     priceLinesMap.current.clear();
 
-    // 1. Open Positions
+    // 1. Open Futures Positions (Entry, Liq, TP, SL)
     positions
       .filter((p) => p.symbol === selectedSymbol)
       .forEach((pos) => {
-        const entryLine = candleSeriesRef.current?.createPriceLine({
+        const entryL = series.createPriceLine({
           price: Number(pos.entryPrice),
-          color: '#F0B90B',
+          color: pos.direction === 'Long' ? '#0ECB81' : '#F6465D',
           lineWidth: 2,
+          lineStyle: 0,
+          axisLabelVisible: true,
+          title: `Вход ${pos.direction} ${pos.leverage}x`,
+        });
+        priceLinesMap.current.set(`pos_e_${pos.id}`, entryL);
+
+        const liqL = series.createPriceLine({
+          price: Number(pos.liquidationPrice),
+          color: '#F6465D',
+          lineWidth: 1,
           lineStyle: 2,
           axisLabelVisible: true,
-          title: `Entry (${pos.direction} ${pos.leverage}x)`,
+          title: 'Ликвидация',
         });
-        if (entryLine) priceLinesMap.current.set(`pos_${pos.id}`, entryLine);
+        priceLinesMap.current.set(`pos_l_${pos.id}`, liqL);
 
-        if (pos.liquidationPrice > 0) {
-          const liqLine = candleSeriesRef.current?.createPriceLine({
-            price: Number(pos.liquidationPrice),
-            color: '#F6465D',
-            lineWidth: 2,
-            lineStyle: 3,
+        if (pos.takeProfit) {
+          const tpL = series.createPriceLine({
+            price: Number(pos.takeProfit),
+            color: '#0ECB81',
+            lineWidth: 1,
+            lineStyle: 2,
             axisLabelVisible: true,
-            title: `Liq Price`,
+            title: 'TP',
           });
-          if (liqLine) priceLinesMap.current.set(`liq_${pos.id}`, liqLine);
+          priceLinesMap.current.set(`pos_tp_${pos.id}`, tpL);
+        }
+        if (pos.stopLoss) {
+          const slL = series.createPriceLine({
+            price: Number(pos.stopLoss),
+            color: '#F0B90B',
+            lineWidth: 1,
+            lineStyle: 2,
+            axisLabelVisible: true,
+            title: 'SL',
+          });
+          priceLinesMap.current.set(`pos_sl_${pos.id}`, slL);
         }
       });
 
-    // 2. Open Orders
+    // 2. Open Limit Orders
     openOrders
       .filter((o) => o.symbol === selectedSymbol && o.price)
       .forEach((ord) => {
-        const ordLine = candleSeriesRef.current?.createPriceLine({
+        const ordL = series.createPriceLine({
           price: Number(ord.price),
           color: ord.side === 'Buy' ? '#0ECB81' : '#F6465D',
           lineWidth: 1,
           lineStyle: 2,
           axisLabelVisible: true,
-          title: `${ord.side} Limit`,
+          title: `Лимит ${ord.side === 'Buy' ? 'Buy' : 'Sell'}`,
         });
-        if (ordLine) priceLinesMap.current.set(`ord_${ord.id}`, ordLine);
+        priceLinesMap.current.set(`ord_${ord.id}`, ordL);
       });
 
-    // 3. User-created Lines (Horizontal lines)
+    // 3. Manual User Horizontal Lines (clean price only, no forced labels)
     lines.forEach((l) => {
-      const lineObj = candleSeriesRef.current?.createPriceLine({
+      const uL = series.createPriceLine({
         price: l.price,
         color: l.color,
         lineWidth: 2,
-        lineStyle: 0, // Solid
+        lineStyle: 0,
         axisLabelVisible: true,
-        title: `$${formatPrice(l.price)}`,
+        title: `${formatPrice(l.price, decimals)}`,
       });
-      if (lineObj) priceLinesMap.current.set(`line_${l.id}`, lineObj);
+      priceLinesMap.current.set(`line_${l.id}`, uL);
     });
 
-    // 4. Fibonacci Retracement Levels
+    // 4. Manual Fibonacci Retracement Levels (strict fintech palette)
     if (fibo) {
       const diff = fibo.highPrice - fibo.lowPrice;
       const fibLevels = [
-        { ratio: 0.0, label: 'Fib 0.00 (High)', color: '#9B51E0' },
-        { ratio: 0.236, label: 'Fib 0.236', color: '#00D8F6' },
-        { ratio: 0.382, label: 'Fib 0.382', color: '#F0B90B' },
-        { ratio: 0.5, label: 'Fib 0.500', color: '#FFFFFF' },
-        { ratio: 0.618, label: 'Fib 0.618 (Golden)', color: '#0ECB81' },
-        { ratio: 0.786, label: 'Fib 0.786', color: '#00D8F6' },
-        { ratio: 1.0, label: 'Fib 1.00 (Low)', color: '#F6465D' },
+        { ratio: 0.0, label: '0.00', color: '#F0B90B' },
+        { ratio: 0.236, label: '0.236', color: '#94A3B8' },
+        { ratio: 0.382, label: '0.382', color: '#CBD5E1' },
+        { ratio: 0.5, label: '0.500', color: '#EAECEF' },
+        { ratio: 0.618, label: '0.618', color: '#0ECB81' },
+        { ratio: 0.786, label: '0.786', color: '#94A3B8' },
+        { ratio: 1.0, label: '1.00', color: '#F6465D' },
       ];
 
       fibLevels.forEach((fl, idx) => {
         const p = fibo.highPrice - diff * fl.ratio;
-        const fLine = candleSeriesRef.current?.createPriceLine({
+        const fL = series.createPriceLine({
           price: p,
           color: fl.color,
-          lineWidth: fl.ratio === 0.618 ? 2 : 1,
-          lineStyle: 3, // Dotted
+          lineWidth: fl.ratio === 0.0 || fl.ratio === 1.0 || fl.ratio === 0.618 ? 2 : 1,
+          lineStyle: fl.ratio === 0.0 || fl.ratio === 1.0 ? 0 : 3,
           axisLabelVisible: true,
-          title: `${fl.label} $${formatPrice(p)}`,
+          title: `Fib ${fl.label}`,
         });
-        if (fLine) priceLinesMap.current.set(`fib_${idx}`, fLine);
+        priceLinesMap.current.set(`fib_${idx}`, fL);
       });
     }
-  }, [positions, openOrders, lines, fibo, selectedSymbol]);
+  }, [positions, openOrders, lines, fibo, selectedSymbol, decimals]);
 
-  // Add a new horizontal line at current cursor or price
-  const handleAddLine = () => {
-    const targetPrice = cursorPrice && cursorPrice > 0 ? cursorPrice : currentPrice;
-    if (targetPrice <= 0) return;
+  // Detect nearest draggable line or Fibonacci anchor within 8px of cursor Y
+  const findNearestTarget = useCallback((mouseY: number): DragTarget | null => {
+    const series = candleSeriesRef.current;
+    if (!series) return null;
 
-    const newLine: UserLine = {
-      id: Date.now().toString(),
-      price: Math.round(targetPrice * 100) / 100,
-      color: activeColor,
-      label: `Линия ${lines.length + 1}`,
+    let best: { target: DragTarget; dist: number } | null = null;
+    const threshold = 8;
+
+    for (const l of linesRef.current) {
+      const y = series.priceToCoordinate(l.price);
+      if (y !== null) {
+        const dist = Math.abs(mouseY - y);
+        if (dist <= threshold && (!best || dist < best.dist)) {
+          best = { target: { kind: 'line', lineId: l.id }, dist };
+        }
+      }
+    }
+
+    if (fiboRef.current) {
+      const yHigh = series.priceToCoordinate(fiboRef.current.highPrice);
+      if (yHigh !== null) {
+        const dist = Math.abs(mouseY - yHigh);
+        if (dist <= threshold && (!best || dist < best.dist)) {
+          best = { target: { kind: 'fibo-high' }, dist };
+        }
+      }
+      const yLow = series.priceToCoordinate(fiboRef.current.lowPrice);
+      if (yLow !== null) {
+        const dist = Math.abs(mouseY - yLow);
+        if (dist <= threshold && (!best || dist < best.dist)) {
+          best = { target: { kind: 'fibo-low' }, dist };
+        }
+      }
+    }
+
+    return best ? best.target : null;
+  }, []);
+
+  // Window-level smooth mouse drag
+  useEffect(() => {
+    if (!dragTarget) return;
+
+    const onMove = (e: MouseEvent) => {
+      if (!containerRef.current || !candleSeriesRef.current) return;
+      const rect = containerRef.current.getBoundingClientRect();
+      const y = e.clientY - rect.top;
+      const rawPrice = candleSeriesRef.current.coordinateToPrice(y);
+      if (rawPrice === null || rawPrice <= 0) return;
+      const nextPrice = roundToPair(Number(rawPrice));
+
+      if (dragTarget.kind === 'line') {
+        setLines((prev) =>
+          prev.map((l) => (l.id === dragTarget.lineId ? { ...l, price: nextPrice } : l))
+        );
+      } else if (dragTarget.kind === 'fibo-high') {
+        setFibo((prev) => (prev ? { ...prev, highPrice: nextPrice } : null));
+      } else if (dragTarget.kind === 'fibo-low') {
+        setFibo((prev) => (prev ? { ...prev, lowPrice: nextPrice } : null));
+      }
     };
-    setLines((prev) => [...prev, newLine]);
-    setShowLinesDrawer(true);
+
+    const onUp = () => setDragTarget(null);
+
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [dragTarget, roundToPair]);
+
+  const handleCanvasMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (dragTarget || !containerRef.current) return;
+    const rect = containerRef.current.getBoundingClientRect();
+    const y = e.clientY - rect.top;
+    setHoverNearTarget(findNearestTarget(y));
   };
 
-  // Toggle Fibonacci Retracement
+  const handleCanvasMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!containerRef.current || !candleSeriesRef.current) return;
+    const rect = containerRef.current.getBoundingClientRect();
+    const y = e.clientY - rect.top;
+
+    // 1. If activeTool === 'line', click places a new line directly at cursor Y!
+    if (activeTool === 'line') {
+      const clickedPrice = candleSeriesRef.current.coordinateToPrice(y);
+      if (clickedPrice && clickedPrice > 0) {
+        const newLine: UserLine = {
+          id: Date.now().toString(),
+          price: roundToPair(Number(clickedPrice)),
+          color: activeColor,
+        };
+        setLines((prev) => [...prev, newLine]);
+        setActiveTool('cursor');
+      }
+      return;
+    }
+
+    // 2. Otherwise check if grabbing an existing line or Fibo anchor directly on canvas!
+    const near = findNearestTarget(y);
+    if (near) {
+      e.preventDefault();
+      e.stopPropagation();
+      setDragTarget(near);
+    }
+  };
+
+  const handleQuickAddLine = () => {
+    if (currentPrice <= 0) return;
+    setLines((prev) => [
+      ...prev,
+      {
+        id: Date.now().toString(),
+        price: roundToPair(currentPrice),
+        color: activeColor,
+      },
+    ]);
+  };
+
   const handleToggleFibo = () => {
     if (fibo) {
       setFibo(null);
-    } else {
-      // Default to 24h high/low or reasonable spread
-      const high = ticker?.high24h && ticker.high24h > currentPrice
-        ? Number(ticker.high24h)
-        : currentPrice * 1.03;
-      const low = ticker?.low24h && ticker.low24h < currentPrice
-        ? Number(ticker.low24h)
-        : currentPrice * 0.97;
-      setFibo({ highPrice: Math.round(high * 100) / 100, lowPrice: Math.round(low * 100) / 100 });
-      setShowLinesDrawer(true);
+    } else if (currentPrice > 0) {
+      const high =
+        ticker?.high24h && ticker.high24h > currentPrice
+          ? Number(ticker.high24h)
+          : currentPrice * 1.025;
+      const low =
+        ticker?.low24h && ticker.low24h < currentPrice
+          ? Number(ticker.low24h)
+          : currentPrice * 0.975;
+      setFibo({
+        highPrice: roundToPair(high),
+        lowPrice: roundToPair(low),
+      });
     }
   };
 
-  // Window-level dragging event listeners for ultra-smooth drag anywhere on screen
-  useEffect(() => {
-    if (!dragState) return;
-
-    const onWindowMove = (e: MouseEvent) => {
-      if (!containerRef.current || !candleSeriesRef.current) return;
-      const rect = containerRef.current.getBoundingClientRect();
-      const mouseY = e.clientY - rect.top;
-      const newPrice = candleSeriesRef.current.coordinateToPrice(mouseY);
-      if (newPrice === null || newPrice <= 0) return;
-
-      const roundedPrice = Math.round(Number(newPrice) * 100) / 100;
-
-      if (dragState.target === 'line' && dragState.lineId) {
-        setLines((prev) =>
-          prev.map((l) =>
-            l.id === dragState.lineId ? { ...l, price: roundedPrice } : l
-          )
-        );
-      } else if (dragState.target === 'fibo-high') {
-        setFibo((prev) => (prev ? { ...prev, highPrice: roundedPrice } : null));
-      } else if (dragState.target === 'fibo-low') {
-        setFibo((prev) => (prev ? { ...prev, lowPrice: roundedPrice } : null));
-      }
-    };
-
-    const onWindowUp = () => {
-      setDragState(null);
-    };
-
-    window.addEventListener('mousemove', onWindowMove);
-    window.addEventListener('mouseup', onWindowUp);
-    return () => {
-      window.removeEventListener('mousemove', onWindowMove);
-      window.removeEventListener('mouseup', onWindowUp);
-    };
-  }, [dragState]);
-
-  // Dragging event handlers
-  const handleMouseMove = useCallback(
-    (e: React.MouseEvent<HTMLDivElement>) => {
-      if (!dragState || !containerRef.current || !candleSeriesRef.current) return;
-
-      const rect = containerRef.current.getBoundingClientRect();
-      const mouseY = e.clientY - rect.top;
-      const newPrice = candleSeriesRef.current.coordinateToPrice(mouseY);
-      if (newPrice === null || newPrice <= 0) return;
-
-      const roundedPrice = Math.round(Number(newPrice) * 100) / 100;
-
-      if (dragState.target === 'line' && dragState.lineId) {
-        setLines((prev) =>
-          prev.map((l) =>
-            l.id === dragState.lineId ? { ...l, price: roundedPrice } : l
-          )
-        );
-      } else if (dragState.target === 'fibo-high') {
-        setFibo((prev) => (prev ? { ...prev, highPrice: roundedPrice } : null));
-      } else if (dragState.target === 'fibo-low') {
-        setFibo((prev) => (prev ? { ...prev, lowPrice: roundedPrice } : null));
-      }
-    },
-    [dragState]
-  );
-
-  const handleMouseUp = () => {
-    setDragState(null);
-  };
-
-  // Fine tune line price
-  const updateLinePrice = (id: string, delta: number) => {
-    setLines((prev) =>
-      prev.map((l) => (l.id === id ? { ...l, price: Math.round((l.price + delta) * 100) / 100 } : l))
-    );
-  };
-
-  const setLinePriceDirect = (id: string, price: number) => {
-    if (price <= 0 || isNaN(price)) return;
-    setLines((prev) => prev.map((l) => (l.id === id ? { ...l, price } : l)));
-  };
-
-  const removeLine = (id: string) => {
-    setLines((prev) => prev.filter((l) => l.id !== id));
-  };
-
-  const clearAllLines = () => {
+  const clearDrawings = () => {
     setLines([]);
     setFibo(null);
-    localStorage.removeItem(`user_lines_${selectedSymbol}`);
-    localStorage.removeItem(`fibo_${selectedSymbol}`);
+    setShowManager(false);
   };
 
+  const lastKline = klines[klines.length - 1];
+  const activeLegend: OhlcLegend | null =
+    legend ||
+    (lastKline
+      ? {
+          open: Number(lastKline.open),
+          high: Math.max(Number(lastKline.high), currentPrice || Number(lastKline.high)),
+          low:
+            currentPrice > 0
+              ? Math.min(Number(lastKline.low), currentPrice)
+              : Number(lastKline.low),
+          close: currentPrice || Number(lastKline.close),
+          volume: Number(lastKline.volume),
+          changePct:
+            Number(lastKline.open) > 0
+              ? (((currentPrice || Number(lastKline.close)) - Number(lastKline.open)) /
+                  Number(lastKline.open)) *
+                100
+              : 0,
+        }
+      : null);
+
+  const totalDrawings = lines.length + (fibo ? 1 : 0);
+
   return (
-    <div
-      className="flex flex-col h-full bg-bg-primary select-none w-full relative"
-      onMouseMove={handleMouseMove}
-      onMouseUp={handleMouseUp}
-      onMouseLeave={handleMouseUp}
-    >
-      {/* Top Pro Toolbar */}
-      <div className="flex flex-wrap items-center justify-between px-3 py-1.5 bg-bg-secondary border-b border-border text-xs gap-2 z-20">
-        {/* Timeframes */}
+    <div className="flex flex-col h-full w-full bg-bg-card select-none overflow-hidden">
+      {/* Top Timeframe & Indicator Bar */}
+      <div className="flex items-center justify-between px-3 h-9 bg-bg-secondary border-b border-border text-xs shrink-0 z-20">
         <div className="flex items-center space-x-1">
-          <span className="text-text-muted mr-1.5 font-medium text-[11px]">Time:</span>
           {TIMEFRAMES.map((tf) => (
             <button
               key={tf.value}
               onClick={() => setKlineInterval(tf.value)}
-              className={`px-2 py-0.5 rounded text-xs font-semibold transition-all ${
+              className={`px-2 py-0.5 rounded text-[11px] font-semibold transition-colors ${
                 klineInterval === tf.value
-                  ? 'bg-bg-panel text-accent-gold border border-accent-gold/40 shadow-sm'
-                  : 'text-text-secondary hover:text-text-primary hover:bg-bg-hover'
+                  ? 'bg-bg-panel text-accent-gold border border-border'
+                  : 'text-text-secondary hover:text-text-primary'
               }`}
             >
               {tf.label}
             </button>
           ))}
-        </div>
 
-        {/* Drawing & Analysis Tools */}
-        <div className="flex items-center space-x-2">
-          {/* Add Horizontal Line Tool */}
-          <button
-            onClick={handleAddLine}
-            className="flex items-center space-x-1.5 px-2.5 py-1 rounded bg-bg-card hover:bg-bg-hover text-text-primary border border-border font-semibold text-[11px] transition-all shadow-sm"
-            title="Добавить горизонтальную линию (тяните мышкой)"
-          >
-            <Minus className="w-3.5 h-3.5 stroke-[3]" style={{ color: activeColor }} />
-            <span>+ Линия</span>
-          </button>
+          <span className="h-3.5 w-px bg-border mx-1.5" />
 
-          {/* Color selector for lines */}
-          <div className="flex items-center space-x-1 bg-bg-card p-0.5 rounded border border-border">
-            {PRESET_COLORS.map((c) => (
-              <button
-                key={c.value}
-                onClick={() => setActiveColor(c.value)}
-                className={`w-3.5 h-3.5 rounded-full transition-transform ${
-                  activeColor === c.value
-                    ? 'ring-2 ring-white scale-110 shadow-sm'
-                    : 'opacity-60 hover:opacity-100'
-                }`}
-                style={{ backgroundColor: c.value }}
-                title={c.label}
-              />
-            ))}
-          </div>
-
-          {/* Fibonacci Tool */}
-          <button
-            onClick={handleToggleFibo}
-            className={`flex items-center space-x-1.5 px-2.5 py-1 rounded font-semibold text-[11px] transition-all ${
-              fibo
-                ? 'bg-accent-gold/20 text-accent-gold border border-accent-gold/50 shadow-sm'
-                : 'bg-bg-card hover:bg-bg-hover text-text-secondary border border-border'
-            }`}
-            title="Включить сетку Фибоначчи (можно двигать верх и низ мышкой)"
-          >
-            <Percent className="w-3.5 h-3.5" />
-            <span>Фибоначчи</span>
-          </button>
-
-          {/* Active Lines Drawer Toggle */}
-          <button
-            onClick={() => setShowLinesDrawer(!showLinesDrawer)}
-            className={`flex items-center space-x-1 px-2 py-1 rounded font-semibold text-[11px] transition-all ${
-              lines.length > 0 || fibo
-                ? 'bg-bg-panel text-accent-gold border border-border'
-                : 'bg-bg-card text-text-muted hover:text-text-primary border border-border'
-            }`}
-            title="Управление созданными линиями"
-          >
-            <MoveVertical className="w-3.5 h-3.5" />
-            <span>Линии ({lines.length + (fibo ? 1 : 0)})</span>
-            <ChevronDown className={`w-3 h-3 transition-transform ${showLinesDrawer ? 'rotate-180' : ''}`} />
-          </button>
-
-          {/* Indicators Toggle */}
           <button
             onClick={() => setShowEma(!showEma)}
-            className={`flex items-center space-x-1 px-2 py-1 rounded font-semibold text-[11px] transition-all ${
+            className={`flex items-center space-x-1 px-2 py-0.5 rounded text-[11px] font-semibold transition-colors ${
               showEma
-                ? 'bg-accent-cyan/15 text-accent-cyan border border-accent-cyan/40 shadow-sm'
-                : 'bg-bg-card hover:bg-bg-hover text-text-secondary border border-border'
+                ? 'text-accent-gold bg-accent-gold/10'
+                : 'text-text-muted hover:text-text-primary'
             }`}
           >
-            <TrendingUp className="w-3.5 h-3.5" />
-            <span>EMA/SMA</span>
+            <TrendingUp className="w-3 h-3" />
+            <span>EMA20 / SMA50</span>
           </button>
 
           <button
             onClick={() => setShowVolume(!showVolume)}
-            className={`flex items-center space-x-1 px-2 py-1 rounded font-semibold text-[11px] transition-all ${
+            className={`flex items-center space-x-1 px-2 py-0.5 rounded text-[11px] font-semibold transition-colors ${
               showVolume
-                ? 'bg-bg-panel text-text-primary border border-border shadow-sm'
-                : 'bg-bg-card hover:bg-bg-hover text-text-muted border border-border'
+                ? 'text-text-primary bg-bg-panel'
+                : 'text-text-muted hover:text-text-primary'
             }`}
           >
-            <BarChart2 className="w-3.5 h-3.5" />
-            <span>Vol</span>
+            <BarChart2 className="w-3 h-3" />
+            <span>Объём</span>
           </button>
+        </div>
 
-          {/* Clear all */}
-          {(lines.length > 0 || fibo) && (
+        {/* Right Drawing Hints & Quick Manager Toggle */}
+        <div className="flex items-center space-x-2">
+          {activeTool === 'line' && (
+            <span className="text-[10px] text-accent-gold bg-accent-gold/12 border border-accent-gold/30 px-2 py-0.5 rounded font-medium">
+              Кликните на график, чтобы поставить линию
+            </span>
+          )}
+          {totalDrawings > 0 && (
             <button
-              onClick={clearAllLines}
-              className="p-1 rounded bg-bg-card hover:bg-trade-sell/20 text-text-muted hover:text-trade-sell border border-border transition-all"
-              title="Очистить все линии и Фибоначчи"
+              onClick={() => setShowManager(!showManager)}
+              className="flex items-center space-x-1 px-2 py-0.5 rounded bg-bg-panel hover:bg-bg-hover border border-border text-[11px] text-text-primary font-medium"
             >
-              <Trash2 className="w-3.5 h-3.5" />
+              <SlidersHorizontal className="w-3 h-3 text-accent-gold" />
+              <span>Объекты ({totalDrawings})</span>
             </button>
           )}
         </div>
       </div>
 
-      {/* Interactive Active Lines & Fibonacci Controller Drawer */}
-      {showLinesDrawer && (
-        <div className="absolute top-10 right-4 z-30 w-80 bg-bg-card border border-border rounded-xl p-3 shadow-2xl space-y-2 text-xs">
-          <div className="flex justify-between items-center pb-2 border-b border-border">
-            <span className="font-bold text-text-primary text-[11px] uppercase tracking-wide">
-              Управление линиями графика
-            </span>
-            <span className="text-[10px] text-text-muted">Тяните ползунки или мышь</span>
+      {/* Main Chart Body: Left Drawing Rail + Canvas */}
+      <div className="flex-1 flex min-h-0 relative">
+        {/* Left Vertical Drawing Toolbar (Bybit / TradingView style) */}
+        <div className="w-10 bg-bg-secondary border-r border-border flex flex-col items-center py-2 space-y-1.5 shrink-0 z-20">
+          <button
+            onClick={() => setActiveTool('cursor')}
+            title="Перекрестие (захватите любую линию на графике мышью, чтобы двигать её)"
+            className={`w-7 h-7 rounded flex items-center justify-center transition-colors ${
+              activeTool === 'cursor'
+                ? 'bg-bg-panel text-accent-gold border border-border'
+                : 'text-text-secondary hover:text-text-primary hover:bg-bg-hover'
+            }`}
+          >
+            <Crosshair className="w-4 h-4" />
+          </button>
+
+          <button
+            onClick={() =>
+              setActiveTool((prev) => (prev === 'line' ? 'cursor' : 'line'))
+            }
+            onDoubleClick={handleQuickAddLine}
+            title="Горизонтальная линия: нажмите и кликните на график (можно двигать мышью прямо на графике)"
+            className={`w-7 h-7 rounded flex items-center justify-center transition-colors ${
+              activeTool === 'line'
+                ? 'bg-accent-gold text-bg-primary font-bold'
+                : 'text-text-secondary hover:text-text-primary hover:bg-bg-hover'
+            }`}
+          >
+            <Minus className="w-4 h-4 stroke-[2.5]" />
+          </button>
+
+          <button
+            onClick={handleToggleFibo}
+            title="Сетка Фибоначчи (тяните верхний 0.00 и нижний 1.00 уровни прямо мышью на графике)"
+            className={`w-7 h-7 rounded flex items-center justify-center transition-colors ${
+              fibo
+                ? 'bg-accent-gold/20 text-accent-gold border border-accent-gold/40'
+                : 'text-text-secondary hover:text-text-primary hover:bg-bg-hover'
+            }`}
+          >
+            <Percent className="w-3.5 h-3.5" />
+          </button>
+
+          <div className="w-5 h-px bg-border my-1" />
+
+          {/* Color Dots */}
+          <div className="flex flex-col items-center space-y-1.5 py-0.5">
+            {LINE_COLORS.map((c) => (
+              <button
+                key={c.value}
+                onClick={() => setActiveColor(c.value)}
+                title={`Цвет линии: ${c.label}`}
+                className={`w-3.5 h-3.5 rounded-full transition-transform ${
+                  activeColor === c.value ? 'ring-2 ring-white scale-110' : 'opacity-65 hover:opacity-100'
+                }`}
+                style={{ backgroundColor: c.value }}
+              />
+            ))}
           </div>
 
-          <div className="max-h-56 overflow-y-auto space-y-2 pr-1">
-            {/* Horizontal Lines Controls */}
-            {lines.map((l) => (
-              <div
-                key={l.id}
-                className="p-2.5 rounded-lg bg-bg-panel border border-border flex flex-col space-y-2 shadow-sm"
+          {totalDrawings > 0 && (
+            <>
+              <div className="w-5 h-px bg-border my-1" />
+              <button
+                onClick={clearDrawings}
+                title="Удалить все линии и Фибоначчи"
+                className="w-7 h-7 rounded flex items-center justify-center text-text-muted hover:text-trade-sell hover:bg-trade-sell/10 transition-colors"
               >
-                <div className="flex justify-between items-center">
-                  <div className="flex items-center space-x-1.5 font-semibold text-text-primary">
-                    <span
-                      className="w-2.5 h-2.5 rounded-full shrink-0 shadow-sm"
-                      style={{ backgroundColor: l.color }}
-                    />
-                    <span>{l.label}</span>
-                  </div>
-                  <div className="flex items-center space-x-1.5">
-                    <button
-                      onMouseDown={(e) => {
-                        e.stopPropagation();
-                        setDragState({ target: 'line', lineId: l.id });
-                      }}
-                      className="px-2.5 py-1 rounded bg-accent-gold/20 hover:bg-accent-gold/30 text-accent-gold font-bold text-[11px] cursor-ns-resize transition-colors flex items-center space-x-1 shadow-sm"
-                      title="Зажмите и тяните мышь вверх/вниз в любое место экрана"
-                    >
-                      <MoveVertical className="w-3 h-3" />
-                      <span>Двигать мышью</span>
-                    </button>
-                    <button
-                      onClick={() => removeLine(l.id)}
-                      className="text-text-muted hover:text-trade-sell p-1 rounded hover:bg-bg-hover transition-colors font-bold text-sm"
-                      title="Удалить линию"
-                    >
-                      ×
-                    </button>
-                  </div>
-                </div>
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            </>
+          )}
+        </div>
 
-                <div className="flex items-center justify-between text-xs tabular-nums gap-2">
-                  <div className="flex items-center space-x-1 bg-bg-card border border-border rounded px-2 py-1">
-                    <span className="text-text-muted text-[10px]">$</span>
-                    <input
-                      type="number"
-                      step="any"
-                      value={l.price}
-                      onChange={(e) => setLinePriceDirect(l.id, parseFloat(e.target.value) || 0)}
-                      className="w-20 bg-transparent text-text-primary font-mono font-bold text-xs focus:outline-none"
-                    />
-                  </div>
-                  <div className="flex items-center space-x-1">
-                    <button
-                      onClick={() => updateLinePrice(l.id, -10)}
-                      className="px-1.5 py-0.5 rounded bg-bg-card hover:bg-bg-hover border border-border text-text-muted hover:text-text-primary text-[10px]"
-                    >
-                      -10
-                    </button>
-                    <button
-                      onClick={() => updateLinePrice(l.id, -1)}
-                      className="px-1.5 py-0.5 rounded bg-bg-card hover:bg-bg-hover border border-border text-text-secondary hover:text-text-primary text-[10px]"
-                    >
-                      -1
-                    </button>
-                    <button
-                      onClick={() => updateLinePrice(l.id, 1)}
-                      className="px-1.5 py-0.5 rounded bg-bg-card hover:bg-bg-hover border border-border text-text-secondary hover:text-text-primary text-[10px]"
-                    >
-                      +1
-                    </button>
-                    <button
-                      onClick={() => updateLinePrice(l.id, 10)}
-                      className="px-1.5 py-0.5 rounded bg-bg-card hover:bg-bg-hover border border-border text-text-muted hover:text-text-primary text-[10px]"
-                    >
-                      +10
-                    </button>
-                  </div>
-                </div>
+        {/* Chart Canvas Container */}
+        <div className="flex-1 relative min-w-0 min-h-0">
+          {/* Live OHLCV Legend Overlay */}
+          {activeLegend && (
+            <div className="absolute top-2 left-3 z-10 pointer-events-none flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-mono tabular-nums bg-bg-card/80 backdrop-blur-xs px-2 py-1 rounded border border-border/50">
+              <span className="font-sans font-bold text-text-primary">
+                {selectedSymbol} · {klineInterval}
+              </span>
+              <span className="text-text-muted">
+                O <strong className="text-text-primary font-normal">{formatPrice(activeLegend.open, decimals)}</strong>
+              </span>
+              <span className="text-text-muted">
+                H <strong className="text-text-primary font-normal">{formatPrice(activeLegend.high, decimals)}</strong>
+              </span>
+              <span className="text-text-muted">
+                L <strong className="text-text-primary font-normal">{formatPrice(activeLegend.low, decimals)}</strong>
+              </span>
+              <span className="text-text-muted">
+                C{' '}
+                <strong
+                  className={
+                    activeLegend.changePct >= 0 ? 'text-trade-buy' : 'text-trade-sell'
+                  }
+                >
+                  {formatPrice(activeLegend.close, decimals)}
+                </strong>
+              </span>
+              <span className="text-text-muted hidden sm:inline">
+                Vol <strong className="text-text-secondary font-normal">{formatQty(activeLegend.volume, 2)}</strong>
+              </span>
+              {showEma && (
+                <span className="hidden md:inline-flex items-center space-x-2">
+                  <span className="text-accent-gold">EMA20</span>
+                  <span className="text-text-primary">SMA50</span>
+                </span>
+              )}
+            </div>
+          )}
+
+          {/* Compact Objects Fine-Tune Popover */}
+          {showManager && totalDrawings > 0 && (
+            <div className="absolute top-2 right-16 z-30 w-72 bg-bg-card border border-border rounded-xl p-3 shadow-2xl space-y-2 text-xs">
+              <div className="flex items-center justify-between pb-1.5 border-b border-border">
+                <span className="font-bold text-text-primary text-[11px]">
+                  Линии и уровни на графике
+                </span>
+                <button
+                  onClick={() => setShowManager(false)}
+                  className="text-text-muted hover:text-text-primary text-sm leading-none"
+                >
+                  ×
+                </button>
               </div>
-            ))}
+              <p className="text-[10px] text-text-muted">
+                Совет: наведите курсор прямо на линию на графике и перетаскивайте её вверх/вниз.
+              </p>
 
-            {/* Fibonacci Controls */}
-            {fibo && (
-              <div className="p-2.5 rounded-lg bg-bg-panel border border-accent-gold/40 flex flex-col space-y-2.5 shadow-sm">
-                <div className="flex justify-between items-center">
-                  <span className="font-bold text-accent-gold text-[11px] uppercase tracking-wider flex items-center space-x-1">
-                    <Percent className="w-3.5 h-3.5 mr-1" />
-                    Сетка Фибоначчи
-                  </span>
-                  <button
-                    onClick={() => setFibo(null)}
-                    className="text-text-muted hover:text-trade-sell p-1 rounded hover:bg-bg-hover transition-colors font-bold text-sm"
-                    title="Удалить Фибоначчи"
+              <div className="max-h-48 overflow-y-auto space-y-1.5 pr-0.5 tabular-nums">
+                {lines.map((l, idx) => (
+                  <div
+                    key={l.id}
+                    className="flex items-center justify-between bg-bg-panel border border-border rounded-lg px-2 py-1.5"
                   >
-                    ×
-                  </button>
-                </div>
+                    <div className="flex items-center space-x-1.5">
+                      <span
+                        className="w-2.5 h-2.5 rounded-full shrink-0"
+                        style={{ backgroundColor: l.color }}
+                      />
+                      <span className="text-[11px] text-text-secondary">#{idx + 1}</span>
+                      <input
+                        type="number"
+                        step="any"
+                        value={l.price}
+                        onChange={(e) => {
+                          const v = parseFloat(e.target.value);
+                          if (v > 0) {
+                            setLines((prev) =>
+                              prev.map((x) => (x.id === l.id ? { ...x, price: v } : x))
+                            );
+                          }
+                        }}
+                        className="w-24 bg-bg-card border border-border rounded px-1.5 py-0.5 font-mono text-xs text-text-primary focus:outline-none focus:border-accent-gold"
+                      />
+                    </div>
+                    <div className="flex items-center space-x-1">
+                      <button
+                        onMouseDown={(e) => {
+                          e.stopPropagation();
+                          setDragTarget({ kind: 'line', lineId: l.id });
+                        }}
+                        className="p-1 rounded bg-bg-card hover:bg-bg-hover text-accent-gold cursor-ns-resize"
+                        title="Зажать и двигать мышью"
+                      >
+                        <MoveVertical className="w-3 h-3" />
+                      </button>
+                      <button
+                        onClick={() => setLines((prev) => prev.filter((x) => x.id !== l.id))}
+                        className="px-1.5 py-0.5 text-text-muted hover:text-trade-sell font-bold"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  </div>
+                ))}
 
-                {/* High Anchor */}
-                <div className="flex justify-between items-center text-[11px] tabular-nums gap-2">
-                  <div className="flex items-center space-x-1">
-                    <span className="text-text-muted">Верх (100%):</span>
-                    <div className="flex items-center space-x-1 bg-bg-card border border-border rounded px-1.5 py-0.5">
-                      <span className="text-text-muted text-[10px]">$</span>
+                {fibo && (
+                  <div className="bg-bg-panel border border-accent-gold/30 rounded-lg p-2 space-y-1.5">
+                    <div className="flex justify-between items-center">
+                      <span className="text-[11px] font-bold text-accent-gold">
+                        Сетка Фибоначчи
+                      </span>
+                      <button
+                        onClick={() => setFibo(null)}
+                        className="text-text-muted hover:text-trade-sell font-bold"
+                      >
+                        ×
+                      </button>
+                    </div>
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-text-muted">Верх (0.00):</span>
                       <input
                         type="number"
                         step="any"
                         value={fibo.highPrice}
-                        onChange={(e) =>
-                          setFibo((prev) =>
-                            prev ? { ...prev, highPrice: parseFloat(e.target.value) || 0 } : null
-                          )
-                        }
-                        className="w-18 bg-transparent text-text-primary font-mono font-bold text-xs focus:outline-none"
+                        onChange={(e) => {
+                          const v = parseFloat(e.target.value);
+                          if (v > 0) setFibo((p) => (p ? { ...p, highPrice: v } : null));
+                        }}
+                        className="w-24 bg-bg-card border border-border rounded px-1.5 py-0.5 font-mono text-xs text-text-primary"
                       />
                     </div>
-                  </div>
-                  <button
-                    onMouseDown={(e) => {
-                      e.stopPropagation();
-                      setDragState({ target: 'fibo-high' });
-                    }}
-                    className="px-2 py-1 rounded bg-accent-gold/20 hover:bg-accent-gold/30 text-accent-gold font-bold text-[10px] cursor-ns-resize transition-colors flex items-center space-x-0.5 shrink-0"
-                    title="Зажмите и тяните мышь для перемещения верхнего уровня Фибоначчи"
-                  >
-                    <MoveVertical className="w-3 h-3" />
-                    <span>Тянуть верх</span>
-                  </button>
-                </div>
-
-                {/* Low Anchor */}
-                <div className="flex justify-between items-center text-[11px] tabular-nums gap-2">
-                  <div className="flex items-center space-x-1">
-                    <span className="text-text-muted">Низ (0%):</span>
-                    <div className="flex items-center space-x-1 bg-bg-card border border-border rounded px-1.5 py-0.5">
-                      <span className="text-text-muted text-[10px]">$</span>
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-text-muted">Низ (1.00):</span>
                       <input
                         type="number"
                         step="any"
                         value={fibo.lowPrice}
-                        onChange={(e) =>
-                          setFibo((prev) =>
-                            prev ? { ...prev, lowPrice: parseFloat(e.target.value) || 0 } : null
-                          )
-                        }
-                        className="w-18 bg-transparent text-text-primary font-mono font-bold text-xs focus:outline-none"
+                        onChange={(e) => {
+                          const v = parseFloat(e.target.value);
+                          if (v > 0) setFibo((p) => (p ? { ...p, lowPrice: v } : null));
+                        }}
+                        className="w-24 bg-bg-card border border-border rounded px-1.5 py-0.5 font-mono text-xs text-text-primary"
                       />
                     </div>
                   </div>
-                  <button
-                    onMouseDown={(e) => {
-                      e.stopPropagation();
-                      setDragState({ target: 'fibo-low' });
-                    }}
-                    className="px-2 py-1 rounded bg-accent-gold/20 hover:bg-accent-gold/30 text-accent-gold font-bold text-[10px] cursor-ns-resize transition-colors flex items-center space-x-0.5 shrink-0"
-                    title="Зажмите и тяните мышь для перемещения нижнего уровня Фибоначчи"
-                  >
-                    <MoveVertical className="w-3 h-3" />
-                    <span>Тянуть низ</span>
-                  </button>
-                </div>
+                )}
               </div>
-            )}
+            </div>
+          )}
 
-            {lines.length === 0 && !fibo && (
-              <div className="text-center py-4 text-text-muted text-xs">
-                Линии ещё не добавлены. Нажмите "+ Линия" или "Фибоначчи".
-              </div>
-            )}
-          </div>
+          <div
+            ref={containerRef}
+            onMouseMove={handleCanvasMouseMove}
+            onMouseDown={handleCanvasMouseDown}
+            className={`w-full h-full ${
+              activeTool === 'line'
+                ? 'cursor-crosshair'
+                : dragTarget || hoverNearTarget
+                ? 'cursor-ns-resize'
+                : 'cursor-default'
+            }`}
+          />
         </div>
-      )}
-
-      {/* Lightweight Charts Canvas Element */}
-      <div ref={containerRef} className="flex-1 w-full relative min-h-[350px]" />
+      </div>
     </div>
   );
 };

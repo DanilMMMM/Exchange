@@ -25,7 +25,7 @@ public record EditPositionTpSlRequest(
 
 public record ClosePositionRequest(
     Guid PositionId,
-    decimal? Quantity);    // null = close full
+    decimal? Quantity);       // null = close full
 
 // ---- Responses ----
 public record OrderDto(
@@ -76,4 +76,8 @@ public record FuturesPositionDto(
     decimal UnrealizedPnl,
     decimal RoePercent,
     decimal MarkPrice,
-    DateTime OpenedAt);
+    DateTime OpenedAt,
+    decimal? ClosePrice = null,
+    string? CloseReason = null,
+    decimal RealizedPnl = 0m,
+    DateTime? ClosedAt = null);
