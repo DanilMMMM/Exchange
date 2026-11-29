@@ -40,13 +40,23 @@ export function App() {
 
     setSelectedSymbol(selectedSymbol);
 
-    // Fallback periodic refresh for market overview & positions
+    // Fallback periodic refresh & auto-recovery if backend started after frontend
     const tickerInterval = setInterval(() => {
       fetchTickers();
+      const mState = useMarketStore.getState();
+      if (mState.pairs.length === 0) {
+        mState.fetchPairs();
+      }
+      if (mState.klines.length === 0) {
+        mState.setSelectedSymbol(mState.selectedSymbol);
+      }
+      if (!signalRService.isConnected()) {
+        signalRService.connect();
+      }
       if (localStorage.getItem('token')) {
         fetchPositions();
       }
-    }, 5000);
+    }, 4000);
 
     // Real-time SignalR Hub subscriptions
     signalRService.connect().then((conn) => {
