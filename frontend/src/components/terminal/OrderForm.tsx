@@ -26,6 +26,7 @@ export const OrderForm: React.FC<OrderFormProps> = ({ mode, selectedPrice }) => 
   const [direction, setDirection] = useState<'Long' | 'Short'>('Long');
   const [price, setPrice] = useState<string>('');
   const [quantity, setQuantity] = useState<string>('');
+  const [amountUnit, setAmountUnit] = useState<'coin' | 'usdt' | 'margin'>('coin');
   const [leverage, setLeverage] = useState<number>(10);
   const [useTpSl, setUseTpSl] = useState<boolean>(false);
   const [takeProfit, setTakeProfit] = useState<string>('');
@@ -59,6 +60,15 @@ export const OrderForm: React.FC<OrderFormProps> = ({ mode, selectedPrice }) => 
     }
   }, [selectedSymbol]);
 
+  // Keep amountUnit valid when switching between Spot and Futures
+  useEffect(() => {
+    if (mode === 'spot' && amountUnit === 'margin') {
+      setAmountUnit('usdt');
+    }
+    setQuantity('');
+    setSliderPct(0);
+  }, [mode]);
+
   const usdtWallet = wallets.find(
     (w) =>
       w.assetSymbol === 'USDT' &&
@@ -73,8 +83,44 @@ export const OrderForm: React.FC<OrderFormProps> = ({ mode, selectedPrice }) => 
 
   const effPrice =
     orderType === 'Market' ? currentPrice : Number(price) || currentPrice;
-  const numQty = Number(quantity) || 0;
-  const notional = effPrice * numQty;
+
+  const rawAmount = Number(quantity) || 0;
+  const numQty = useMemo(() => {
+    if (rawAmount <= 0) return 0;
+    if (amountUnit === 'coin') return rawAmount;
+    if (effPrice <= 0) return 0;
+    const calcPrecision = Math.max(qtyDecimals, 6);
+    if (amountUnit === 'margin' && mode === 'futures') {
+      return Number(((rawAmount * leverage) / effPrice).toFixed(calcPrecision));
+    }
+    return Number((rawAmount / effPrice).toFixed(calcPrecision));
+  }, [rawAmount, amountUnit, effPrice, qtyDecimals, mode, leverage]);
+
+  const notional =
+    amountUnit === 'usdt' && rawAmount > 0
+      ? rawAmount
+      : amountUnit === 'margin' && mode === 'futures' && rawAmount > 0
+      ? rawAmount * leverage
+      : effPrice * numQty;
+
+  const handleUnitChange = (nextUnit: 'coin' | 'usdt' | 'margin') => {
+    if (nextUnit === amountUnit) return;
+    if (quantity && numQty > 0 && effPrice > 0) {
+      if (nextUnit === 'coin') {
+        const c = Number(numQty.toFixed(Math.max(qtyDecimals, 6)));
+        setQuantity(c > 0 ? String(c) : '');
+      } else if (nextUnit === 'usdt') {
+        const u = Number((numQty * effPrice).toFixed(2));
+        setQuantity(u > 0 ? String(u) : '');
+      } else if (nextUnit === 'margin') {
+        const m = Number(((numQty * effPrice) / leverage).toFixed(2));
+        setQuantity(m > 0 ? String(m) : '');
+      }
+    } else {
+      setQuantity('');
+    }
+    setAmountUnit(nextUnit);
+  };
 
   const feeRate =
     mode === 'futures' ? 0.0005 : 0.001;
@@ -108,6 +154,13 @@ export const OrderForm: React.FC<OrderFormProps> = ({ mode, selectedPrice }) => 
     return { estTpPnl, estSlPnl };
   }, [mode, side, direction, takeProfit, stopLoss, numQty, effPrice]);
 
+  const floorToDecimals = (val: number, dec: number) => {
+    if (val <= 0) return '';
+    const factor = Math.pow(10, dec);
+    const floored = Math.floor(val * factor) / factor;
+    return floored > 0 ? floored.toFixed(dec) : '';
+  };
+
   const handlePercentageClick = (pct: number) => {
     setSliderPct(pct);
     if (effPrice <= 0) return;
@@ -116,19 +169,33 @@ export const OrderForm: React.FC<OrderFormProps> = ({ mode, selectedPrice }) => 
       if (side === 'Buy') {
         // Leave 0.12% buffer for 0.1% taker fee
         const usableUsdt = (availableUsdt * (pct / 100)) / 1.0012;
-        const q = usableUsdt / effPrice;
-        setQuantity(q > 0 ? q.toFixed(qtyDecimals) : '');
+        if (amountUnit === 'usdt') {
+          setQuantity(floorToDecimals(usableUsdt, 2));
+        } else {
+          const q = usableUsdt / effPrice;
+          setQuantity(floorToDecimals(q, qtyDecimals));
+        }
       } else {
         const q = availableBase * (pct / 100);
-        setQuantity(q > 0 ? q.toFixed(qtyDecimals) : '');
+        if (amountUnit === 'usdt') {
+          setQuantity(floorToDecimals(q * effPrice, 2));
+        } else {
+          setQuantity(floorToDecimals(q, qtyDecimals));
+        }
       }
     } else {
       // Leave small buffer so initialMargin + 0.05% fee fits inside availableUsdt
       const usableMargin = availableUsdt * (pct / 100);
       const factor = 1 / leverage + 0.00055;
       const maxNotional = factor > 0 ? usableMargin / factor : 0;
-      const q = maxNotional / effPrice;
-      setQuantity(q > 0 ? q.toFixed(qtyDecimals) : '');
+      if (amountUnit === 'margin') {
+        setQuantity(floorToDecimals(maxNotional / leverage, 2));
+      } else if (amountUnit === 'usdt') {
+        setQuantity(floorToDecimals(maxNotional, 2));
+      } else {
+        const q = maxNotional / effPrice;
+        setQuantity(floorToDecimals(q, qtyDecimals));
+      }
     }
   };
 
@@ -407,14 +474,65 @@ export const OrderForm: React.FC<OrderFormProps> = ({ mode, selectedPrice }) => 
             </div>
           )}
 
-          {/* Quantity Input */}
+          {/* Quantity / Dollar Amount Input with Unit Switcher */}
           <div>
-            <div className="flex justify-between text-[10px] text-text-muted mb-1">
-              <span>Количество</span>
-              <span className="font-mono">
-                ≈ ${formatPrice(notional, 2)} USDT
+            <div className="flex items-center justify-between text-[10px] mb-1.5">
+              <span className="text-text-muted font-medium">
+                {amountUnit === 'coin'
+                  ? 'Количество'
+                  : amountUnit === 'margin'
+                  ? 'Ваша маржа ($)'
+                  : mode === 'futures'
+                  ? 'Объём позиции ($)'
+                  : 'Сумма сделки ($)'}
               </span>
+
+              {/* Unit Toggle Pills */}
+              <div className="inline-flex items-center p-0.5 rounded-md bg-bg-secondary border border-border">
+                <button
+                  type="button"
+                  onClick={() => handleUnitChange('coin')}
+                  className={`px-2 py-0.5 rounded text-[10px] font-semibold transition-colors ${
+                    amountUnit === 'coin'
+                      ? 'bg-accent-gold text-bg-primary font-bold'
+                      : 'text-text-secondary hover:text-text-primary'
+                  }`}
+                >
+                  В {baseAsset}
+                </button>
+                {mode === 'futures' && (
+                  <button
+                    type="button"
+                    onClick={() => handleUnitChange('margin')}
+                    className={`px-2 py-0.5 rounded text-[10px] font-semibold transition-colors ${
+                      amountUnit === 'margin'
+                        ? 'bg-accent-gold text-bg-primary font-bold'
+                        : 'text-text-secondary hover:text-text-primary'
+                    }`}
+                    title="Указать сумму собственных средств (маржи) в долларах"
+                  >
+                    Маржа ($)
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => handleUnitChange('usdt')}
+                  className={`px-2 py-0.5 rounded text-[10px] font-semibold transition-colors ${
+                    amountUnit === 'usdt'
+                      ? 'bg-accent-gold text-bg-primary font-bold'
+                      : 'text-text-secondary hover:text-text-primary'
+                  }`}
+                  title={
+                    mode === 'futures'
+                      ? 'Указать полный объём позиции с учётом плеча в долларах'
+                      : 'Указать сумму покупки/продажи в долларах (USDT)'
+                  }
+                >
+                  {mode === 'futures' ? 'Объём ($)' : 'В USDT ($)'}
+                </button>
+              </div>
             </div>
+
             <div className="relative">
               <input
                 type="number"
@@ -424,13 +542,45 @@ export const OrderForm: React.FC<OrderFormProps> = ({ mode, selectedPrice }) => 
                   setQuantity(e.target.value);
                   setSliderPct(0);
                 }}
-                placeholder={`Мин. ${currentPair?.minQty ?? 0.0001}`}
-                className="w-full bg-bg-panel border border-border rounded-lg pl-3 pr-14 py-2 text-text-primary font-mono tabular-nums focus:outline-none focus:border-accent-gold"
+                placeholder={
+                  amountUnit === 'coin'
+                    ? `Мин. ${currentPair?.minQty ?? 0.0001} ${baseAsset}`
+                    : amountUnit === 'margin'
+                    ? `Сумма маржи в $ (плечо ${leverage}x)`
+                    : `Сумма в долларах (USDT)`
+                }
+                className="w-full bg-bg-panel border border-border rounded-lg pl-3 pr-16 py-2 text-text-primary font-mono tabular-nums focus:outline-none focus:border-accent-gold"
                 required
               />
-              <span className="absolute right-3 top-2 text-text-muted text-[10px] font-semibold">
-                {baseAsset}
+              <span className="absolute right-3 top-2 text-accent-gold text-[10px] font-bold">
+                {amountUnit === 'coin' ? baseAsset : 'USDT'}
               </span>
+            </div>
+
+            {/* Live Conversion Subtitle */}
+            <div className="flex justify-between items-center text-[10px] text-text-muted mt-1 font-mono tabular-nums">
+              {amountUnit === 'coin' ? (
+                <>
+                  <span>Экв. в долларах:</span>
+                  <span className="text-text-secondary">
+                    ≈ ${formatPrice(notional, 2)} USDT
+                  </span>
+                </>
+              ) : amountUnit === 'margin' ? (
+                <>
+                  <span>С плечом {leverage}x:</span>
+                  <span className="text-text-secondary">
+                    ≈ ${formatPrice(notional, 2)} ({formatPrice(numQty, Math.max(qtyDecimals, 5))} {baseAsset})
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span>Кол-во монет:</span>
+                  <span className="text-text-secondary">
+                    ≈ {formatPrice(numQty, Math.max(qtyDecimals, 5))} {baseAsset}
+                  </span>
+                </>
+              )}
             </div>
           </div>
 
@@ -518,6 +668,12 @@ export const OrderForm: React.FC<OrderFormProps> = ({ mode, selectedPrice }) => 
 
           {/* Financial Calculation Summary */}
           <div className="p-2.5 rounded-lg bg-bg-secondary border border-border space-y-1 text-[11px] tabular-nums">
+            <div className="flex justify-between">
+              <span className="text-text-muted">Размер в монетах</span>
+              <span className="font-mono text-text-primary font-medium">
+                {formatPrice(numQty, Math.max(qtyDecimals, amountUnit === 'coin' ? qtyDecimals : 5))} {baseAsset}
+              </span>
+            </div>
             <div className="flex justify-between">
               <span className="text-text-muted">Стоимость ордера</span>
               <span className="font-mono text-text-primary font-medium">
