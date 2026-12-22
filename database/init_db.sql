@@ -255,6 +255,24 @@ CREATE TABLE IF NOT EXISTS favorite_pairs (
 );
 
 -- ============================================================
+-- 11B. MCP API KEYS (ключи доступа для ИИ-агентов по протоколу MCP)
+-- ============================================================
+CREATE TABLE IF NOT EXISTS mcp_api_keys (
+    id              UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id         UUID         NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name            VARCHAR(80)  NOT NULL,
+    key_prefix      VARCHAR(24)  NOT NULL,
+    key_hash        VARCHAR(64)  NOT NULL UNIQUE,
+    allow_trading   BOOLEAN      NOT NULL DEFAULT TRUE,
+    is_active       BOOLEAN      NOT NULL DEFAULT TRUE,
+    created_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+    last_used_at    TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_mcp_api_keys_user ON mcp_api_keys(user_id);
+CREATE INDEX IF NOT EXISTS idx_mcp_api_keys_hash ON mcp_api_keys(key_hash);
+
+-- ============================================================
 -- 12. SEEDING — ASSETS (26 монет + USDT)
 -- ============================================================
 INSERT INTO assets (symbol, name, is_base_currency, precision_price, precision_qty) VALUES

@@ -16,6 +16,8 @@ import {
   CryptoAddress,
   Transfer,
   PortfolioAnalytics,
+  McpKeyItem,
+  CreatedMcpKey,
 } from '../types';
 
 const API_BASE = 'http://localhost:5000/api';
@@ -87,6 +89,10 @@ export const endpoints = {
     api.post<{ message: string }>('/auth/2fa/enable', body),
   disableTwoFa: (body: { password: string; code?: string }) =>
     api.post<{ message: string }>('/auth/2fa/disable', body),
+  getMcpKeys: () => api.get<McpKeyItem[]>('/auth/mcp-keys'),
+  createMcpKey: (body: { name: string; allowTrading: boolean }) =>
+    api.post<CreatedMcpKey>('/auth/mcp-keys', body),
+  revokeMcpKey: (id: string) => api.delete<{ message: string }>(`/auth/mcp-keys/${id}`),
 
   // Market
   getPairs: () => api.get<TradingPair[]>('/market/pairs'),

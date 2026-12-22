@@ -2,6 +2,52 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --bg-primary: 8 10 13;
+  --bg-secondary: 12 15 20;
+  --bg-card: 17 20 25;
+  --bg-panel: 22 26 34;
+  --bg-hover: 29 34 44;
+  --border-subtle: 25 29 36;
+  --border-default: 30 35 43;
+  --border-focus: 47 55 68;
+  --text-primary: 234 236 239;
+  --text-secondary: 123 132 148;
+  --text-muted: 85 93 107;
+  --trade-buy: 14 203 129;
+  --trade-buy-hover: 11 181 114;
+  --trade-sell: 246 70 93;
+  --trade-sell-hover: 224 56 80;
+  --accent-gold: 240 185 11;
+  --accent-gold-hover: 252 213 53;
+  --chart-grid: #171B22;
+  --chart-card: #111419;
+  --chart-panel: #161A22;
+}
+
+html.light {
+  --bg-primary: 241 245 249;
+  --bg-secondary: 248 250 252;
+  --bg-card: 255 255 255;
+  --bg-panel: 241 245 249;
+  --bg-hover: 226 232 240;
+  --border-subtle: 226 232 240;
+  --border-default: 203 213 225;
+  --border-focus: 148 163 184;
+  --text-primary: 15 23 42;
+  --text-secondary: 71 85 105;
+  --text-muted: 100 116 139;
+  --trade-buy: 5 150 105;
+  --trade-buy-hover: 4 120 87;
+  --trade-sell: 225 29 72;
+  --trade-sell-hover: 190 18 60;
+  --accent-gold: 202 138 4;
+  --accent-gold-hover: 180 83 9;
+  --chart-grid: #E2E8F0;
+  --chart-card: #FFFFFF;
+  --chart-panel: #F1F5F9;
+}
+
 @layer base {
   html, body {
     @apply bg-bg-primary text-text-primary;
@@ -24,6 +70,17 @@
   }
 }
 
+/* Ensure crisp dark text/icons on gold badges & buttons in light theme */
+html.light .bg-accent-gold.text-bg-primary,
+html.light .bg-accent-gold > .text-bg-primary {
+  color: #FFFFFF !important;
+}
+
+/* Light-friendly modal backdrop */
+html.light .modal-backdrop-overlay {
+  background-color: rgba(203, 213, 225, 0.72) !important;
+}
+
 /* Custom ultra-slim fintech scrollbars */
 ::-webkit-scrollbar {
   width: 5px;
@@ -31,16 +88,16 @@
 }
 
 ::-webkit-scrollbar-track {
-  background: #080A0D;
+  background: rgb(var(--bg-primary));
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #1E232B;
+  background: rgb(var(--border-default));
   border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #2F3744;
+  background: rgb(var(--border-focus));
 }
 
 /* Subtle price flash animations */

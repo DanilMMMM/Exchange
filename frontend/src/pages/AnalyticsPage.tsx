@@ -6,7 +6,7 @@ import { formatPrice, formatPercent } from '../utils/formatters';
 import { CoinBadge } from '../components/common/CoinBadge';
 import { Download, TrendingUp, Award, DollarSign, Wallet, RefreshCw } from 'lucide-react';
 
-const SLICE_COLORS = ['#F0B90B', '#0ECB81', '#EAECEF', '#94A3B8', '#F6465D', '#64748B'];
+const SLICE_COLORS = ['#D97706', '#059669', '#2563EB', '#7C3AED', '#E11D48', '#64748B'];
 
 export const AnalyticsPage: React.FC = () => {
   const { isAuthenticated, openAuthModal } = useAuthStore();
@@ -285,7 +285,7 @@ export const AnalyticsPage: React.FC = () => {
                   x2={chartGeometry.width}
                   y1={chartGeometry.height * r}
                   y2={chartGeometry.height * r}
-                  stroke="#1E232B"
+                  stroke="var(--chart-grid)"
                   strokeDasharray="4 4"
                 />
               ))}
@@ -294,7 +294,7 @@ export const AnalyticsPage: React.FC = () => {
               <path
                 d={chartGeometry.linePath}
                 fill="none"
-                stroke="#F0B90B"
+                stroke="#D97706"
                 strokeWidth="2.5"
                 strokeLinecap="round"
                 strokeLinejoin="round"
@@ -306,8 +306,8 @@ export const AnalyticsPage: React.FC = () => {
                   cx={c.x}
                   cy={c.y}
                   r={idx === chartGeometry.coords.length - 1 ? 4.5 : 3}
-                  fill="#F0B90B"
-                  stroke="#111419"
+                  fill="#D97706"
+                  stroke="var(--chart-card)"
                   strokeWidth="1.5"
                 />
               ))}
@@ -337,7 +337,7 @@ export const AnalyticsPage: React.FC = () => {
                   cy="70"
                   r={radius}
                   fill="transparent"
-                  stroke="#161A22"
+                  stroke="var(--chart-panel)"
                   strokeWidth="16"
                 />
                 {allocations.map((a, idx) => {

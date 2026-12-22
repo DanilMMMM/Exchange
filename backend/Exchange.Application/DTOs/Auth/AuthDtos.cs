@@ -47,3 +47,24 @@ public record UserProfileDto(
     int TotalTrades,
     int ActiveSessions,
     int SecurityScore);
+
+// MCP API Keys for AI-Native Agents
+public record CreateMcpKeyRequest(string Name, bool AllowTrading = true);
+
+public record McpKeyDto(
+    Guid Id,
+    string Name,
+    string KeyPrefix,
+    bool AllowTrading,
+    bool IsActive,
+    DateTime CreatedAt,
+    DateTime? LastUsedAt);
+
+public record CreatedMcpKeyResponse(
+    McpKeyDto KeyInfo,
+    string PlainTextKey);
+
+public record ValidatedMcpKeyUser(
+    Guid UserId,
+    Guid KeyId,
+    bool AllowTrading);

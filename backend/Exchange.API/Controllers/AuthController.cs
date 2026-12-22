@@ -11,7 +11,13 @@ namespace Exchange.API.Controllers;
 public class AuthController : ControllerBase
 {
     private readonly IAuthService _auth;
-    public AuthController(IAuthService auth) => _auth = auth;
+    private readonly IMcpKeyService _mcpKeys;
+
+    public AuthController(IAuthService auth, IMcpKeyService mcpKeys)
+    {
+        _auth = auth;
+        _mcpKeys = mcpKeys;
+    }
 
     private Guid CurrentUserId => Guid.Parse(
         User.FindFirst(ClaimTypes.NameIdentifier)?.Value
@@ -121,6 +127,45 @@ public class AuthController : ControllerBase
         var result = await _auth.DisableTwoFaAsync(CurrentUserId, req, ct);
         return result.IsSuccess
             ? Ok(new { message = "Двухфакторная аутентификация отключена" })
+            : StatusCode(result.StatusCode, new { error = result.Error });
+    }
+
+    /// <summary>List active MCP API keys for AI agents</summary>
+    [HttpGet("mcp-keys")]
+    [Authorize]
+    public async Task<IActionResult> GetMcpKeys(CancellationToken ct)
+    {
+        var result = await _mcpKeys.GetUserKeysAsync(CurrentUserId, ct);
+        return result.IsSuccess
+            ? Ok(result.Data)
+            : StatusCode(result.StatusCode, new { error = result.Error });
+    }
+
+    /// <summary>Issue a new personal MCP API key (apx_mcp_...) for AI-Native trading</summary>
+    [HttpPost("mcp-keys")]
+    [Authorize]
+    public async Task<IActionResult> CreateMcpKey([FromBody] CreateMcpKeyRequest req, CancellationToken ct)
+    {
+        if (User.FindFirst("auth_method")?.Value == "mcp_key")
+            return StatusCode(403, new { error = "Выпуск новых MCP-ключей доступен только из веб-сессии пользователя" });
+
+        var result = await _mcpKeys.CreateKeyAsync(CurrentUserId, req, ct);
+        return result.IsSuccess
+            ? StatusCode(result.StatusCode, result.Data)
+            : StatusCode(result.StatusCode, new { error = result.Error });
+    }
+
+    /// <summary>Revoke an existing MCP API key immediately</summary>
+    [HttpDelete("mcp-keys/{id:guid}")]
+    [Authorize]
+    public async Task<IActionResult> RevokeMcpKey(Guid id, CancellationToken ct)
+    {
+        if (User.FindFirst("auth_method")?.Value == "mcp_key")
+            return StatusCode(403, new { error = "Отзыв MCP-ключей доступен только из веб-сессии пользователя" });
+
+        var result = await _mcpKeys.RevokeKeyAsync(CurrentUserId, id, ct);
+        return result.IsSuccess
+            ? Ok(new { message = "MCP-ключ отозван" })
             : StatusCode(result.StatusCode, new { error = result.Error });
     }
 }

@@ -23,4 +23,5 @@ public class User : AuditableEntity
     public ICollection<Transfer> SentTransfers { get; set; } = new List<Transfer>();
     public ICollection<Transfer> ReceivedTransfers { get; set; } = new List<Transfer>();
     public ICollection<FavoritePair> FavoritePairs { get; set; } = new List<FavoritePair>();
+    public ICollection<McpApiKey> McpApiKeys { get; set; } = new List<McpApiKey>();
 }

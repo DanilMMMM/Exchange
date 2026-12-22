@@ -133,33 +133,38 @@ export const TradingChart: React.FC = () => {
   useEffect(() => {
     if (!containerRef.current) return;
 
-    const chart = createChart(containerRef.current, {
-      width: containerRef.current.clientWidth,
-      height: containerRef.current.clientHeight,
+    const getChartThemeOpts = (light: boolean) => ({
       layout: {
-        background: { color: '#111419' },
-        textColor: '#7B8494',
+        background: { color: light ? '#FFFFFF' : '#111419' },
+        textColor: light ? '#475569' : '#7B8494',
         fontSize: 11,
         fontFamily: 'JetBrains Mono, Inter, monospace',
       },
       grid: {
-        vertLines: { color: '#171B22' },
-        horzLines: { color: '#171B22' },
+        vertLines: { color: light ? '#EEF2F7' : '#171B22' },
+        horzLines: { color: light ? '#EEF2F7' : '#171B22' },
       },
       crosshair: {
         mode: 0,
-        vertLine: { color: '#2F3744', labelBackgroundColor: '#1E232B' },
-        horzLine: { color: '#2F3744', labelBackgroundColor: '#1E232B' },
+        vertLine: { color: light ? '#94A3B8' : '#2F3744', labelBackgroundColor: light ? '#334155' : '#1E232B' },
+        horzLine: { color: light ? '#94A3B8' : '#2F3744', labelBackgroundColor: light ? '#334155' : '#1E232B' },
       },
       rightPriceScale: {
-        borderColor: '#1E232B',
+        borderColor: light ? '#CBD5E1' : '#1E232B',
         scaleMargins: { top: 0.08, bottom: 0.22 },
       },
       timeScale: {
-        borderColor: '#1E232B',
+        borderColor: light ? '#CBD5E1' : '#1E232B',
         timeVisible: true,
         secondsVisible: false,
       },
+    });
+
+    const isInitLight = document.documentElement.classList.contains('light');
+    const chart = createChart(containerRef.current, {
+      width: containerRef.current.clientWidth,
+      height: containerRef.current.clientHeight,
+      ...getChartThemeOpts(isInitLight),
     });
 
     const candleSeries = chart.addCandlestickSeries({
@@ -187,11 +192,18 @@ export const TradingChart: React.FC = () => {
     });
 
     const sma50Series = chart.addLineSeries({
-      color: '#EAECEF',
+      color: isInitLight ? '#2563EB' : '#EAECEF',
       lineWidth: 1,
       priceLineVisible: false,
       lastValueVisible: false,
     });
+
+    const onThemeChange = () => {
+      const light = document.documentElement.classList.contains('light');
+      chart.applyOptions(getChartThemeOpts(light));
+      sma50Series.applyOptions({ color: light ? '#2563EB' : '#EAECEF' });
+    };
+    window.addEventListener('apextrade-theme', onThemeChange);
 
     chart.subscribeCrosshairMove((param) => {
       if (!param.time || !param.seriesData) {
@@ -230,6 +242,7 @@ export const TradingChart: React.FC = () => {
     ro.observe(containerRef.current);
 
     return () => {
+      window.removeEventListener('apextrade-theme', onThemeChange);
       ro.disconnect();
       chart.remove();
       chartRef.current = null;
@@ -403,8 +416,8 @@ export const TradingChart: React.FC = () => {
       const fibLevels = [
         { ratio: 0.0, label: '0.00', color: '#F0B90B' },
         { ratio: 0.236, label: '0.236', color: '#94A3B8' },
-        { ratio: 0.382, label: '0.382', color: '#CBD5E1' },
-        { ratio: 0.5, label: '0.500', color: '#EAECEF' },
+        { ratio: 0.382, label: '0.382', color: '#64748B' },
+        { ratio: 0.5, label: '0.500', color: '#2563EB' },
         { ratio: 0.618, label: '0.618', color: '#0ECB81' },
         { ratio: 0.786, label: '0.786', color: '#94A3B8' },
         { ratio: 1.0, label: '1.00', color: '#F6465D' },

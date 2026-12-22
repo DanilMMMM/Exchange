@@ -119,7 +119,7 @@ export const AuthModal: React.FC = () => {
   };
 
   return (
-    <div className="fixed inset-0 bg-black/85 backdrop-blur-xs flex items-center justify-center z-50 p-4 select-none">
+    <div className="fixed inset-0 modal-backdrop-overlay bg-black/85 backdrop-blur-xs flex items-center justify-center z-50 p-4 select-none">
       <div className="bg-bg-card border border-border rounded-2xl w-full max-w-md overflow-hidden shadow-2xl relative">
         {/* Top Gold Accent Hairline */}
         <div className="h-1 w-full bg-gradient-to-r from-accent-gold/40 via-accent-gold to-accent-gold/40" />

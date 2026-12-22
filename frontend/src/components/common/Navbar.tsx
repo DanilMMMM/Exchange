@@ -19,6 +19,8 @@ import {
   ArrowRightLeft,
   Copy,
   Check,
+  Sun,
+  Moon,
 } from 'lucide-react';
 
 interface NavbarProps {
@@ -39,7 +41,18 @@ export const Navbar: React.FC<NavbarProps> = ({ currentPage, onNavigate }) => {
   const [isToppingUp, setIsToppingUp] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [copiedUid, setCopiedUid] = useState(false);
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
+    const saved = localStorage.getItem('apextrade_theme');
+    return saved === 'light' ? 'light' : 'dark';
+  });
   const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const isLight = theme === 'light';
+    document.documentElement.classList.toggle('light', isLight);
+    localStorage.setItem('apextrade_theme', theme);
+    window.dispatchEvent(new CustomEvent('apextrade-theme', { detail: theme }));
+  }, [theme]);
 
   useEffect(() => {
     const onClickOutside = (e: MouseEvent) => {
@@ -154,6 +167,14 @@ export const Navbar: React.FC<NavbarProps> = ({ currentPage, onNavigate }) => {
             <span className="w-1.5 h-1.5 rounded-full bg-trade-buy animate-pulse" />
             <span>Bybit v5 Live</span>
           </div>
+
+          <button
+            onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}
+            className="p-1.5 rounded-lg bg-bg-secondary hover:bg-bg-hover border border-border text-text-secondary hover:text-accent-gold transition-colors"
+            title={theme === 'light' ? 'Переключить на тёмную тему' : 'Переключить на светлую тему'}
+          >
+            {theme === 'light' ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5" />}
+          </button>
 
           {isAuthenticated ? (
             <>

@@ -254,3 +254,24 @@ public class FavoritePairConfiguration : IEntityTypeConfiguration<FavoritePair>
         b.HasOne(x => x.TradingPair).WithMany().HasForeignKey(x => x.TradingPairId).OnDelete(DeleteBehavior.Cascade);
     }
 }
+
+public class McpApiKeyConfiguration : IEntityTypeConfiguration<McpApiKey>
+{
+    public void Configure(EntityTypeBuilder<McpApiKey> b)
+    {
+        b.ToTable("mcp_api_keys");
+        b.HasKey(x => x.Id);
+        b.Property(x => x.Id).HasColumnName("id");
+        b.Property(x => x.UserId).HasColumnName("user_id").IsRequired();
+        b.Property(x => x.Name).HasColumnName("name").HasMaxLength(80).IsRequired();
+        b.Property(x => x.KeyPrefix).HasColumnName("key_prefix").HasMaxLength(24).IsRequired();
+        b.Property(x => x.KeyHash).HasColumnName("key_hash").HasMaxLength(64).IsRequired();
+        b.Property(x => x.AllowTrading).HasColumnName("allow_trading").IsRequired();
+        b.Property(x => x.IsActive).HasColumnName("is_active").IsRequired();
+        b.Property(x => x.CreatedAt).HasColumnName("created_at");
+        b.Property(x => x.LastUsedAt).HasColumnName("last_used_at");
+        b.HasIndex(x => x.KeyHash).IsUnique();
+        b.HasIndex(x => x.UserId);
+        b.HasOne(x => x.User).WithMany(u => u.McpApiKeys).HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+    }
+}

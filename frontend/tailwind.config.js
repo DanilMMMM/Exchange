@@ -8,33 +8,33 @@ export default {
     extend: {
       colors: {
         bg: {
-          primary: '#080A0D',     // Deep obsidian backdrop & 1px panel grid gaps
-          secondary: '#0C0F14',   // Sub-headers, recessed bars & table headers
-          card: '#111419',        // Main terminal work panels & cards
-          panel: '#161A22',       // Inputs, segmented controls & elevated pills
-          hover: '#1D222C',       // Clean subtle hover state
+          primary: 'rgb(var(--bg-primary) / <alpha-value>)',
+          secondary: 'rgb(var(--bg-secondary) / <alpha-value>)',
+          card: 'rgb(var(--bg-card) / <alpha-value>)',
+          panel: 'rgb(var(--bg-panel) / <alpha-value>)',
+          hover: 'rgb(var(--bg-hover) / <alpha-value>)',
         },
         border: {
-          subtle: '#191D24',
-          DEFAULT: '#1E232B',     // Strict 1px fintech hairline divider
-          focus: '#2F3744',
+          subtle: 'rgb(var(--border-subtle) / <alpha-value>)',
+          DEFAULT: 'rgb(var(--border-default) / <alpha-value>)',
+          focus: 'rgb(var(--border-focus) / <alpha-value>)',
         },
         text: {
-          primary: '#EAECEF',     // Crisp institutional silver-white
-          secondary: '#7B8494',   // Clean muted slate secondary
-          muted: '#555D6B',       // De-emphasized labels
+          primary: 'rgb(var(--text-primary) / <alpha-value>)',
+          secondary: 'rgb(var(--text-secondary) / <alpha-value>)',
+          muted: 'rgb(var(--text-muted) / <alpha-value>)',
         },
         trade: {
-          buy: '#0ECB81',         // Emerald Buy / Long / Profit
-          'buy-hover': '#0BB572',
+          buy: 'rgb(var(--trade-buy) / <alpha-value>)',
+          'buy-hover': 'rgb(var(--trade-buy-hover) / <alpha-value>)',
           'buy-subtle': 'rgba(14, 203, 129, 0.12)',
-          sell: '#F6465D',        // Crimson Sell / Short / Loss
-          'sell-hover': '#E03850',
+          sell: 'rgb(var(--trade-sell) / <alpha-value>)',
+          'sell-hover': 'rgb(var(--trade-sell-hover) / <alpha-value>)',
           'sell-subtle': 'rgba(246, 70, 93, 0.12)',
         },
         accent: {
-          gold: '#F0B90B',        // Amber/Gold VIP & active focus accent
-          'gold-hover': '#FCD535',
+          gold: 'rgb(var(--accent-gold) / <alpha-value>)',
+          'gold-hover': 'rgb(var(--accent-gold-hover) / <alpha-value>)',
           'gold-subtle': 'rgba(240, 185, 11, 0.12)',
           white: '#F8FAFC',
         }

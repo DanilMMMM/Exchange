@@ -78,6 +78,7 @@ builder.Services.AddHttpClient("Bybit", c =>
 builder.Services.AddSingleton<PriceCache>();
 builder.Services.AddSingleton<IPriceCache>(sp => sp.GetRequiredService<PriceCache>());
 builder.Services.AddScoped<IAuthService, AuthService>();
+builder.Services.AddScoped<IMcpKeyService, McpKeyService>();
 builder.Services.AddScoped<IOrderService, OrderService>();
 builder.Services.AddScoped<IFuturesService, FuturesService>();
 builder.Services.AddScoped<IWalletService, WalletService>();
@@ -111,10 +112,20 @@ builder.Services.AddSwaggerGen(c =>
         Name = "Authorization", Type = SecuritySchemeType.Http,
         Scheme = "Bearer", BearerFormat = "JWT", In = ParameterLocation.Header
     });
+    c.AddSecurityDefinition("McpKey", new OpenApiSecurityScheme
+    {
+        Name = "X-Mcp-Key", Type = SecuritySchemeType.ApiKey,
+        In = ParameterLocation.Header,
+        Description = "Personal MCP API Key (apx_mcp_...) for AI-Native Agent Authentication"
+    });
     c.AddSecurityRequirement(new OpenApiSecurityRequirement
     {
         {
             new OpenApiSecurityScheme { Reference = new OpenApiReference { Type = ReferenceType.SecurityScheme, Id = "Bearer" } },
+            Array.Empty<string>()
+        },
+        {
+            new OpenApiSecurityScheme { Reference = new OpenApiReference { Type = ReferenceType.SecurityScheme, Id = "McpKey" } },
             Array.Empty<string>()
         }
     });
@@ -138,6 +149,7 @@ if (app.Environment.IsDevelopment())
 
 app.UseCors("AllowFrontend");
 app.UseAuthentication();
+app.UseMiddleware<McpKeyAuthMiddleware>();
 app.UseAuthorization();
 app.MapControllers();
 app.MapHub<ExchangeHub>("/hubs/exchange");

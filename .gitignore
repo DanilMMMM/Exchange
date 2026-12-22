@@ -11,8 +11,10 @@ dist/
 dist-ssr/
 *.local
 
-# Environment
+# Environment & Local MCP Keys
 .env
 .env.local
+.mcp-key
+mcp-server/.mcp-key
 .DS_Store
 Thumbs.db

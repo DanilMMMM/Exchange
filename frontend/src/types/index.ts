@@ -202,3 +202,18 @@ export interface PortfolioAnalytics {
     equityUsdt: number;
   }[];
 }
+
+export interface McpKeyItem {
+  id: string;
+  name: string;
+  keyPrefix: string;
+  allowTrading: boolean;
+  isActive: boolean;
+  createdAt: string;
+  lastUsedAt?: string | null;
+}
+
+export interface CreatedMcpKey {
+  keyInfo: McpKeyItem;
+  plainTextKey: string;
+}

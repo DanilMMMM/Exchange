@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useAuthStore } from '../store/useAuthStore';
 import { useTradeStore } from '../store/useTradeStore';
 import { endpoints } from '../api/client';
-import { TwoFaSetup } from '../types';
+import { TwoFaSetup, McpKeyItem } from '../types';
 import { formatPrice, formatDateTime } from '../utils/formatters';
 import { QRCodeSVG } from 'qrcode.react';
 import {
@@ -16,6 +16,9 @@ import {
   Smartphone,
   CheckCircle2,
   Lock,
+  Terminal,
+  Trash2,
+  Plus,
 } from 'lucide-react';
 
 export const ProfilePage: React.FC = () => {
@@ -49,11 +52,58 @@ export const ProfilePage: React.FC = () => {
   const [copiedKey, setCopiedKey] = useState(false);
   const [copiedUid, setCopiedUid] = useState(false);
 
+  // MCP API Keys state (AI-Native Integration)
+  const [mcpKeys, setMcpKeys] = useState<McpKeyItem[]>([]);
+  const [mcpKeyName, setMcpKeyName] = useState('Antigravity / Cursor AI Agent');
+  const [mcpAllowTrading, setMcpAllowTrading] = useState(true);
+  const [newPlainMcpKey, setNewPlainMcpKey] = useState<string | null>(null);
+  const [creatingMcpKey, setCreatingMcpKey] = useState(false);
+  const [copiedMcpKey, setCopiedMcpKey] = useState(false);
+  const [copiedMcpJson, setCopiedMcpJson] = useState(false);
+
+  const loadMcpKeys = async () => {
+    try {
+      const { data } = await endpoints.getMcpKeys();
+      setMcpKeys(data);
+    } catch {
+      // ignore on initial render
+    }
+  };
+
   useEffect(() => {
     if (isAuthenticated) {
       fetchProfile();
+      loadMcpKeys();
     }
   }, [isAuthenticated]);
+
+  const handleCreateMcpKey = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCreatingMcpKey(true);
+    try {
+      const { data } = await endpoints.createMcpKey({
+        name: mcpKeyName.trim() || 'AI-Agent MCP Key',
+        allowTrading: mcpAllowTrading,
+      });
+      setNewPlainMcpKey(data.plainTextKey);
+      await loadMcpKeys();
+      showToast('Персональный MCP-ключ выпущен! Скопируйте его.', 'success');
+    } catch (err: any) {
+      showToast(err.response?.data?.error || 'Не удалось выпустить MCP-ключ', 'error');
+    } finally {
+      setCreatingMcpKey(false);
+    }
+  };
+
+  const handleRevokeMcpKey = async (id: string) => {
+    try {
+      await endpoints.revokeMcpKey(id);
+      setMcpKeys((prev) => prev.filter((k) => k.id !== id));
+      showToast('MCP-ключ отозван. Доступ ИИ-агента закрыт.', 'info');
+    } catch (err: any) {
+      showToast(err.response?.data?.error || 'Не удалось отозвать MCP-ключ', 'error');
+    }
+  };
 
   useEffect(() => {
     if (profile || user) {
@@ -602,6 +652,196 @@ export const ProfilePage: React.FC = () => {
               </span>
             </div>
           </div>
+        </div>
+      </div>
+
+      {/* AI-Native MCP Keys Management Section */}
+      <div className="bg-bg-card border border-border rounded-2xl p-6 shadow-xl space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-border">
+          <div className="flex items-center space-x-2.5">
+            <div className="p-2 rounded-lg bg-accent-gold/15 border border-accent-gold/30">
+              <Terminal className="w-4 h-4 text-accent-gold" />
+            </div>
+            <div>
+              <h2 className="text-sm font-bold text-text-primary flex items-center gap-2">
+                <span>MCP-ключи для ИИ-агентов (Model Context Protocol)</span>
+                <span className="px-2 py-0.5 rounded bg-accent-gold/15 text-accent-gold text-[10px] font-mono font-bold">
+                  AI-NATIVE
+                </span>
+              </h2>
+              <p className="text-[11px] text-text-secondary">
+                Выпустите персональный ключ <code className="font-mono text-accent-gold">apx_mcp_...</code> для прямого управления портфелем, Спотом и Фьючерсами из Antigravity, Cursor или Claude
+              </p>
+            </div>
+          </div>
+          <span className="text-[11px] font-mono text-text-muted">
+            Хранение: SHA-256 Hash · Заголовок: X-Mcp-Key
+          </span>
+        </div>
+
+        {/* Create Key Form */}
+        <form
+          onSubmit={handleCreateMcpKey}
+          className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end bg-bg-secondary p-4 rounded-xl border border-border text-xs"
+        >
+          <div className="md:col-span-5">
+            <label className="block text-text-secondary mb-1 font-medium">
+              Название ИИ-клиента / ключа
+            </label>
+            <input
+              type="text"
+              value={mcpKeyName}
+              onChange={(e) => setMcpKeyName(e.target.value)}
+              placeholder="Например: Antigravity Trading Agent"
+              className="w-full bg-bg-panel border border-border rounded-lg px-3 py-2 text-text-primary focus:outline-none focus:border-accent-gold"
+              required
+            />
+          </div>
+          <div className="md:col-span-4 flex items-center h-9">
+            <label className="inline-flex items-center space-x-2 cursor-pointer text-text-primary">
+              <input
+                type="checkbox"
+                checked={mcpAllowTrading}
+                onChange={(e) => setMcpAllowTrading(e.target.checked)}
+                className="rounded border-border bg-bg-panel accent-accent-gold"
+              />
+              <span>Разрешить торговлю и переводы (Read + Trade)</span>
+            </label>
+          </div>
+          <div className="md:col-span-3">
+            <button
+              type="submit"
+              disabled={creatingMcpKey}
+              className="w-full flex items-center justify-center space-x-1.5 py-2 px-3 rounded-lg bg-accent-gold hover:bg-accent-gold-hover text-bg-primary font-bold text-xs uppercase tracking-wider transition-colors disabled:opacity-50"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>{creatingMcpKey ? 'Выпуск...' : 'Выпустить MCP-ключ'}</span>
+            </button>
+          </div>
+        </form>
+
+        {/* Newly Generated Plaintext Key Banner (Shown Once) */}
+        {newPlainMcpKey && (
+          <div className="p-4 rounded-xl bg-trade-buy/10 border border-trade-buy/40 space-y-3 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-trade-buy flex items-center gap-1.5">
+                <CheckCircle2 className="w-4 h-4" />
+                <span>Ваш новый MCP-ключ выпущен (сохраните сейчас — повторно он не показывается):</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setNewPlainMcpKey(null)}
+                className="text-text-muted hover:text-text-primary text-[11px]"
+              >
+                Скрыть
+              </button>
+            </div>
+
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+              <code className="flex-1 bg-bg-primary border border-border rounded-lg px-3 py-2 font-mono text-accent-gold select-all break-all">
+                {newPlainMcpKey}
+              </code>
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard.writeText(newPlainMcpKey);
+                  setCopiedMcpKey(true);
+                  setTimeout(() => setCopiedMcpKey(false), 2000);
+                }}
+                className="px-3 py-2 rounded-lg bg-bg-panel hover:bg-bg-hover border border-border text-text-primary font-semibold flex items-center justify-center gap-1.5 shrink-0"
+              >
+                {copiedMcpKey ? <Check className="w-3.5 h-3.5 text-trade-buy" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copiedMcpKey ? 'Скопировано' : 'Копировать ключ'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const cfg = JSON.stringify(
+                    {
+                      mcpServers: {
+                        'apextrade-exchange': {
+                          command: 'node',
+                          args: ['mcp-server/index.mjs'],
+                          env: {
+                            APEXTRADE_API_URL: 'http://localhost:5000/api',
+                            APEXTRADE_MCP_KEY: newPlainMcpKey,
+                          },
+                        },
+                      },
+                    },
+                    null,
+                    2
+                  );
+                  navigator.clipboard.writeText(cfg);
+                  setCopiedMcpJson(true);
+                  setTimeout(() => setCopiedMcpJson(false), 2000);
+                }}
+                className="px-3 py-2 rounded-lg bg-accent-gold/15 hover:bg-accent-gold/25 border border-accent-gold/40 text-accent-gold font-semibold flex items-center justify-center gap-1.5 shrink-0"
+              >
+                {copiedMcpJson ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copiedMcpJson ? 'JSON скопирован' : 'JSON для mcp_config'}</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Active MCP Keys Table */}
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr className="border-b border-border text-[10px] uppercase text-text-muted">
+                <th className="py-2 pr-3">Название</th>
+                <th className="py-2 px-3">Префикс ключа</th>
+                <th className="py-2 px-3">Права доступа</th>
+                <th className="py-2 px-3">Создан</th>
+                <th className="py-2 px-3">Последний вызов ИИ</th>
+                <th className="py-2 pl-3 text-right">Действие</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border/60">
+              {mcpKeys.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-6 text-center text-text-muted">
+                    У вас пока нет активных MCP-ключей. Выпустите ключ выше для подключения ИИ-агента.
+                  </td>
+                </tr>
+              ) : (
+                mcpKeys.map((k) => (
+                  <tr key={k.id} className="hover:bg-bg-hover/40 transition-colors">
+                    <td className="py-2.5 pr-3 font-semibold text-text-primary">{k.name}</td>
+                    <td className="py-2.5 px-3 font-mono text-accent-gold">{k.keyPrefix}</td>
+                    <td className="py-2.5 px-3">
+                      {k.allowTrading ? (
+                        <span className="px-2 py-0.5 rounded bg-trade-buy/15 text-trade-buy text-[10px] font-bold">
+                          Read + Trade
+                        </span>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded bg-bg-panel border border-border text-text-secondary text-[10px] font-semibold">
+                          Read-Only
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-3 font-mono text-text-secondary">
+                      {formatDateTime(k.createdAt)}
+                    </td>
+                    <td className="py-2.5 px-3 font-mono text-text-secondary">
+                      {k.lastUsedAt ? formatDateTime(k.lastUsedAt) : 'Ожидает подключения'}
+                    </td>
+                    <td className="py-2.5 pl-3 text-right">
+                      <button
+                        type="button"
+                        onClick={() => handleRevokeMcpKey(k.id)}
+                        className="inline-flex items-center space-x-1 px-2.5 py-1 rounded bg-bg-panel hover:bg-trade-sell/15 border border-border text-trade-sell font-semibold transition-colors"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        <span>Отозвать</span>
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
         </div>
       </div>
     </div>

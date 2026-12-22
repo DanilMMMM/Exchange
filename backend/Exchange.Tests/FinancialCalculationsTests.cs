@@ -314,4 +314,19 @@ public class FinancialCalculationsTests
         allAddresses.Should().OnlyHaveUniqueItems();
         allAddresses.Count.Should().BeGreaterOrEqualTo(29);
     }
+
+    [Fact]
+    public void McpKeyService_ComputeSha256Hex_ProducesDeterministic64CharDigest()
+    {
+        var key1 = "apx_mcp_0123456789abcdef0123456789abcdef01234567";
+        var key2 = "apx_mcp_fedcba9876543210fedcba9876543210fedcba98";
+
+        var hash1A = McpKeyService.ComputeSha256Hex(key1);
+        var hash1B = McpKeyService.ComputeSha256Hex(key1);
+        var hash2 = McpKeyService.ComputeSha256Hex(key2);
+
+        hash1A.Should().HaveLength(64);
+        hash1A.Should().Be(hash1B);
+        hash1A.Should().NotBe(hash2);
+    }
 }

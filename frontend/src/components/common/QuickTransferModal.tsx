@@ -64,7 +64,7 @@ export const QuickTransferModal: React.FC = () => {
   };
 
   return (
-    <div className="fixed inset-0 bg-black/80 backdrop-blur-xs flex items-center justify-center z-50 p-4 select-none">
+    <div className="fixed inset-0 modal-backdrop-overlay bg-black/80 backdrop-blur-xs flex items-center justify-center z-50 p-4 select-none">
       <div className="bg-bg-card border border-border rounded-xl w-full max-w-md p-5 shadow-2xl">
         <div className="flex items-center justify-between mb-4 pb-3 border-b border-border">
           <div>

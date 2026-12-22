@@ -19,6 +19,7 @@ public class AppDbContext : DbContext
     public DbSet<FuturesPosition> FuturesPositions => Set<FuturesPosition>();
     public DbSet<Transfer> Transfers => Set<Transfer>();
     public DbSet<FavoritePair> FavoritePairs => Set<FavoritePair>();
+    public DbSet<McpApiKey> McpApiKeys => Set<McpApiKey>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

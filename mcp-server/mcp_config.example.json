@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "apextrade-exchange": {
+      "command": "node",
+      "args": [
+        "C:/Users/makar/Desktop/Биржа/Exchange/mcp-server/index.mjs"
+      ],
+      "env": {
+        "APEXTRADE_API_URL": "http://localhost:5000/api",
+        "APEXTRADE_MCP_KEY": "apx_mcp_paste_your_key_from_profile_here"
+      }
+    }
+  }
+}
