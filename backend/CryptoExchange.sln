@@ -19,37 +19,37 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "AI-Native (Skills & MCP)", 
 		..\mcp-server\index.mjs = ..\mcp-server\index.mjs
 	EndProjectSection
 EndProject
-Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "skill: coin-listing", "skill: coin-listing", "{9A1E3B20-1111-4444-8888-000000000002}"
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "skill-coin-listing", "skill-coin-listing", "{9A1E3B20-1111-4444-8888-000000000002}"
 	ProjectSection(SolutionItems) = preProject
 		..\.agents\skills\coin-listing\SKILL.md = ..\.agents\skills\coin-listing\SKILL.md
 		..\.agents\skills\coin-listing\scripts\inspect_bybit_pair.ps1 = ..\.agents\skills\coin-listing\scripts\inspect_bybit_pair.ps1
 	EndProjectSection
 EndProject
-Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "skill: financial-risk-audit", "skill: financial-risk-audit", "{9A1E3B20-1111-4444-8888-000000000003}"
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "skill-financial-risk-audit", "skill-financial-risk-audit", "{9A1E3B20-1111-4444-8888-000000000003}"
 	ProjectSection(SolutionItems) = preProject
 		..\.agents\skills\financial-risk-audit\SKILL.md = ..\.agents\skills\financial-risk-audit\SKILL.md
 		..\.agents\skills\financial-risk-audit\scripts\run_financial_audit.ps1 = ..\.agents\skills\financial-risk-audit\scripts\run_financial_audit.ps1
 	EndProjectSection
 EndProject
-Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "skill: bybit-stream-debugger", "skill: bybit-stream-debugger", "{9A1E3B20-1111-4444-8888-000000000004}"
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "skill-bybit-stream-debugger", "skill-bybit-stream-debugger", "{9A1E3B20-1111-4444-8888-000000000004}"
 	ProjectSection(SolutionItems) = preProject
 		..\.agents\skills\bybit-stream-debugger\SKILL.md = ..\.agents\skills\bybit-stream-debugger\SKILL.md
 		..\.agents\skills\bybit-stream-debugger\scripts\probe_bybit_feed.ps1 = ..\.agents\skills\bybit-stream-debugger\scripts\probe_bybit_feed.ps1
 	EndProjectSection
 EndProject
-Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "skill: clean-arch-endpoint", "skill: clean-arch-endpoint", "{9A1E3B20-1111-4444-8888-000000000005}"
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "skill-clean-arch-endpoint", "skill-clean-arch-endpoint", "{9A1E3B20-1111-4444-8888-000000000005}"
 	ProjectSection(SolutionItems) = preProject
 		..\.agents\skills\clean-arch-endpoint\SKILL.md = ..\.agents\skills\clean-arch-endpoint\SKILL.md
 		..\.agents\skills\clean-arch-endpoint\scripts\verify_architecture.ps1 = ..\.agents\skills\clean-arch-endpoint\scripts\verify_architecture.ps1
 	EndProjectSection
 EndProject
-Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "skill: exchange-smoke-runner", "skill: exchange-smoke-runner", "{9A1E3B20-1111-4444-8888-000000000006}"
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "skill-exchange-smoke-runner", "skill-exchange-smoke-runner", "{9A1E3B20-1111-4444-8888-000000000006}"
 	ProjectSection(SolutionItems) = preProject
 		..\.agents\skills\exchange-smoke-runner\SKILL.md = ..\.agents\skills\exchange-smoke-runner\SKILL.md
 		..\.agents\skills\exchange-smoke-runner\scripts\run_e2e_smoke.ps1 = ..\.agents\skills\exchange-smoke-runner\scripts\run_e2e_smoke.ps1
 	EndProjectSection
 EndProject
-Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "skill: mcp-ai-trading", "skill: mcp-ai-trading", "{9A1E3B20-1111-4444-8888-000000000007}"
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "skill-mcp-ai-trading", "skill-mcp-ai-trading", "{9A1E3B20-1111-4444-8888-000000000007}"
 	ProjectSection(SolutionItems) = preProject
 		..\.agents\skills\mcp-ai-trading\SKILL.md = ..\.agents\skills\mcp-ai-trading\SKILL.md
 		..\.agents\skills\mcp-ai-trading\scripts\verify_mcp_end_to_end.mjs = ..\.agents\skills\mcp-ai-trading\scripts\verify_mcp_end_to_end.mjs
